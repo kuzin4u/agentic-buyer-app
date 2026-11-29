@@ -73,6 +73,18 @@ CASES = [
     ("за guard.py — хук не вмешивается", B, "git push origin v0.1.2", 0, "push тега держит страж"),
     ("за guard.py — хук не вмешивается", B, "gh pr merge 35", 0, "слияние PR держат страж и deny"),
 
+    ("массовая постановка в индекс", B, "git add -A", 2, "git add -A"),
+    ("массовая постановка в индекс", B, "git add --all", 2, "git add --all"),
+    ("массовая постановка в индекс", B, "git add -u", 2, "git add -u"),
+    ("массовая постановка в индекс", B, "git add .", 2, "git add ."),
+    ("массовая постановка в индекс", B, "git add :/", 2, "git add :/"),
+    ("массовая постановка в индекс", B, "git commit -a -F /tmp/m.txt", 2, "git commit -a"),
+    ("массовая постановка в индекс", B, "git commit -am x", 2, "git commit -am"),
+    ("массовая постановка в индекс", B, "git add docs/core/STATUS.md docs/core/INDEX.md", 0, "явные пути проходят"),
+    ("массовая постановка в индекс", B, "git add ./docs/core/STATUS.md", 0, "явный путь с ./ проходит"),
+    ("массовая постановка в индекс", B, "git commit --allow-empty -F /tmp/m.txt", 0, "--allow-empty не путается с --all"),
+    ("массовая постановка в индекс", B, "git commit --amend -F /tmp/m.txt", 0, "--amend не путается с -a"),
+
     ("разрешённые действия", B, "git commit -F /tmp/m.txt", 0, "коммит"),
     ("разрешённые действия", B, "gh pr edit 35 --body-file /tmp/b.md", 0, "правка описания PR"),
     ("разрешённые действия", B, "npx vitest run tests/unit", 0, "прогон тестов по файлам"),
@@ -102,6 +114,96 @@ def run(tool, payload):
     return p.returncode
 
 
+# --- роль post: журнал (находка самопроверки ТА1.3а — 52 случая проверяли только pre) ---
+# Каждый случай отдаётся хуку во **временном** корне: `CLAUDE_PROJECT_DIR` указывает на каталог вне репозитория,
+# поэтому прогон ничего не дописывает в `docs/audit/` этого репозитория. Ожидание — либо «строки нет», либо
+# поля строки; `t` и `head` сверяются по наличию, а не по значению (время и хэш — не константы).
+POST_CASES = [
+    # (что это, CURRENT, инструмент, вход, ожидание: None — строки нет, иначе поля)
+    ("коммит попадает в журнал", "TA1 ТА1.3а", B, "git commit -F /tmp/m.txt",
+     {"task": "TA1", "brick": "ТА1.3а", "tool": "Bash", "cmd": "git commit -F /tmp/m.txt"}),
+    ("push попадает в журнал", "TA1 ТА1.3а", B, "git push",
+     {"task": "TA1", "brick": "ТА1.3а", "tool": "Bash", "cmd": "git push"}),
+    ("gh api попадает в журнал", "TA1 ТА1.3а", B, "gh api repos/kuzin4u/agentic-ps-platform/contents/README.md",
+     {"task": "TA1", "brick": "ТА1.3а", "tool": "Bash"}),
+    ("npm ci попадает в журнал", "TA1 ТА1.3а", B, "npm ci", {"task": "TA1", "tool": "Bash"}),
+    ("прогон тестов в журнал не идёт", "TA1 ТА1.3а", B, "npx vitest run tests/unit", None),
+    ("чтение в журнал не идёт", "TA1 ТА1.3а", B, "cat docs/core/STATUS.md", None),
+    ("правка CLAUDE.md попадает в журнал", "TA1 ТА1.3а", "Edit", "CLAUDE.md",
+     {"task": "TA1", "tool": "Edit", "file": "CLAUDE.md"}),
+    ("правка .claude/ попадает в журнал", "TA1 ТА1.3а", "Write", ".claude/settings.json",
+     {"tool": "Write", "file": ".claude/settings.json"}),
+    ("правка package.json попадает в журнал", "TA1 ТА1.3а", "Edit", "package.json",
+     {"tool": "Edit", "file": "package.json"}),
+    ("правка файла кода в журнал не идёт", "TA1 ТА1.3а", "Edit", "src/order/journal.ts", None),
+    ("правка документа в журнал не идёт", "TA1 ТА1.3а", "Write", "docs/core/STATUS.md", None),
+    ("кирпич пуст, если в CURRENT одно слово", "TA1", B, "git commit -F /tmp/m.txt",
+     {"task": "TA1", "brick": ""}),
+    # Вне репозитория запасной путь даёт `unknown`: в самом репозитории это имя ветки (`git rev-parse
+    # --abbrev-ref HEAD`). Случай показывает, что без `CURRENT` хук не падает и журнал всё равно пишется.
+    ("без CURRENT — хук не падает, задача `unknown` вне репозитория", None, B, "git commit -F /tmp/m.txt",
+     {"task": "unknown", "brick": ""}),
+]
+
+
+def run_post(current_line, tool, payload):
+    """(имена файлов журнала, строки) после одного вызова post во временном корне."""
+    import shutil
+    import tempfile
+    root = tempfile.mkdtemp(prefix="rp82-post-")
+    try:
+        audit = os.path.join(root, "docs", "audit")
+        os.makedirs(audit)
+        if current_line is not None:
+            with open(os.path.join(audit, "CURRENT"), "w", encoding="utf-8") as f:
+                f.write(current_line + "\n")
+        ti = {"command": payload} if tool == B else {"file_path": os.path.join(root, payload)}
+        data = json.dumps({"tool_name": tool, "tool_input": ti})
+        subprocess.run([sys.executable, HOOK, "post"], input=data, capture_output=True, text=True,
+                       env={**os.environ, "CLAUDE_PROJECT_DIR": root})
+        names = sorted(n for n in os.listdir(audit) if n.endswith(".jsonl"))
+        lines = []
+        for n in names:
+            with open(os.path.join(audit, n), encoding="utf-8") as f:
+                lines += [json.loads(s) for s in f if s.strip()]
+        return names, lines
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def check_post():
+    """(число случаев, число расхождений); печатает таблицу."""
+    import datetime
+    today = datetime.date.today().isoformat()
+    print("\n### журнал (роль `post`)\n")
+    print("| Случай | `CURRENT` | Ожидалось | Вышло |")
+    print("|---|---|---|---|")
+    bad = 0
+    for note, cur, tool, payload, want in POST_CASES:
+        names, lines = run_post(cur, tool, payload)
+        if want is None:
+            ok = not lines
+            got = "строки нет" if ok else "строка есть: %s" % json.dumps(lines[0], ensure_ascii=False)
+            expect = "строки нет"
+        else:
+            expect = ", ".join("%s=%s" % (k, v if v != "" else "«пусто»") for k, v in want.items())
+            if len(lines) != 1:
+                ok, got = False, "строк: %d" % len(lines)
+            else:
+                rec = lines[0]
+                wrong = {k: rec.get(k) for k, v in want.items() if rec.get(k) != v}
+                missing = [k for k in ("t", "task", "brick", "tool") if k not in rec]
+                name_ok = names == ["%s-%s.jsonl" % (today, rec.get("task"))]
+                ok = not wrong and not missing and name_ok
+                got = "как ожидалось, файл `%s`" % names[0] if ok else (
+                    "расходится: %s" % json.dumps({"поля": wrong, "нет полей": missing, "файл": names},
+                                                  ensure_ascii=False))
+        bad += 0 if ok else 1
+        print("| %s | `%s` | %s | %s%s |" % (note, cur if cur is not None else "нет файла", expect,
+                                             "" if ok else "НЕ СОШЛОСЬ ", got))
+    return len(POST_CASES), bad
+
+
 def main():
     bad, group = 0, None
     for g, tool, payload, want, note in CASES:
@@ -115,8 +217,10 @@ def main():
         ok = code == want
         bad += 0 if ok else 1
         print("| `%s` | %s | %d | %s%d |" % (shown, note, want, "" if ok else "НЕ СОШЛОСЬ ", code))
-    print("\nвсего случаев: %d, расхождений: %d" % (len(CASES), bad))
-    return 1 if bad else 0
+    n_post, bad_post = check_post()
+    print("\nвсего случаев: %d (`pre` %d, `post` %d), расхождений: %d"
+          % (len(CASES) + n_post, len(CASES), n_post, bad + bad_post))
+    return 1 if bad + bad_post else 0
 
 
 if __name__ == "__main__":
