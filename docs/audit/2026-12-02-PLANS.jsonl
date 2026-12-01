@@ -1,0 +1,2 @@
+{"t": "2026-12-02T00:03:45", "task": "PLANS", "brick": "ПЛ8", "tool": "Bash", "cmd": "git add docs/core/INDEX.md docs/core/STATUS.md && git commit -q --no-edit && git log --oneline -1 && echo \"=== перенос b1455a1 ===\" && git cherry-pick b1455a1 2>&1 | tail -4", "head": "286be2c"}
+{"t": "2026-12-02T00:05:37", "task": "PLANS", "brick": "ПЛ8", "tool": "Bash", "cmd": "npm ci 2>&1 | tail -3 && npm ls cross-spawn 2>&1 | tail -3 && npm audit --audit-level=high > /dev/null 2>&1; echo \"аудит, код выхода: $?\"", "head": "286be2c"}
