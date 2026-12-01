@@ -194,6 +194,23 @@ POST_CASES = [
     ("правка документа в журнал не идёт", "TA1 ТА1.3а", "Write", "docs/core/STATUS.md", None),
     ("кирпич пуст, если в CURRENT одно слово", "TA1", B, "git commit -F /tmp/m.txt",
      {"task": "TA1", "brick": ""}),
+
+    # --- v1.1, правило 4: запуск файла интерпретатором — остаточный риск, сделанный видимым ---
+    ("запуск python-файла — в журнал", "TA1 ТА1.3в", B, "python3 /tmp/x.py",
+     {"task": "TA1", "brick": "ТА1.3в", "tool": "Bash", "cmd": "python3 /tmp/x.py"}),
+    ("запуск node-файла — в журнал", "TA1 ТА1.3в", B, "node scripts/x.js",
+     {"tool": "Bash", "cmd": "node scripts/x.js"}),
+    ("запуск оболочечного файла — в журнал", "TA1 ТА1.3в", B, "bash scripts/deploy.sh",
+     {"tool": "Bash", "cmd": "bash scripts/deploy.sh"}),
+    ("запуск sh-файла — в журнал", "TA1 ТА1.3в", B, "sh /tmp/y.sh", {"tool": "Bash"}),
+    ("запуск набора случаев — в журнал", "TA1 ТА1.3в", B,
+     "python3 docs/deploy/claude/2026-11-30-rp82_audit-app-cases-v1.1.py", {"tool": "Bash"}),
+    ("запуск хука — в журнал", "TA1 ТА1.3в", B, "python3 .claude/hooks/guard.py snap src/order/journal.ts",
+     {"tool": "Bash"}),
+    # Двойники: не файл и не запуск — строки быть не должно, иначе журнал распухнет на обычной работе.
+    ("python3 -c в журнал не идёт", "TA1 ТА1.3в", B, "python3 -c \"print(1)\"", None),
+    ("прогон vitest в журнал не идёт", "TA1 ТА1.3в", B, "npx vitest run tests/unit", None),
+    ("слово .py в тексте в журнал не идёт", "TA1 ТА1.3в", B, "grep -n snap guard.py.md", None),
     # Вне репозитория запасной путь даёт `unknown`: в самом репозитории это имя ветки (`git rev-parse
     # --abbrev-ref HEAD`). Случай показывает, что без `CURRENT` хук не падает и журнал всё равно пишется.
     ("без CURRENT — хук не падает, задача `unknown` вне репозитория", None, B, "git commit -F /tmp/m.txt",
