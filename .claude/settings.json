@@ -1,6 +1,16 @@
 {
   "permissions": {
+    "defaultMode": "bypassPermissions",
+    "disableAutoMode": "disable",
     "allow": [
+      "Bash(git status)",
+      "Bash(git status:*)",
+      "Bash(git log)",
+      "Bash(git log:*)",
+      "Bash(git diff)",
+      "Bash(git diff:*)",
+      "Bash(git show)",
+      "Bash(git show:*)",
       "Bash(gh pr view:*)",
       "Bash(gh pr checks:*)",
       "Bash(git describe:*)",
@@ -13,25 +23,14 @@
       "Bash(gh run list:*)",
       "Bash(uptime)",
       "Bash(grep:*)",
-      "Bash(cut:*)"
-    ],
-    "deny": [
-      "Bash(gh pr merge:*)",
-      "Bash(git reset --hard:*)",
-      "Bash(rm -rf /:*)",
-      "Read(./.env)",
-      "Read(./.env.*)",
-      "Edit(./.env)",
-      "Edit(./.env.*)",
-      "Read(./**/*.pem)",
-      "Read(./**/*.key)",
-      "Edit(./docs/reference/**)"
-    ],
-    "ask": [
+      "Bash(cut:*)",
+      "Bash(npm test)",
+      "Bash(npm test:*)",
+      "Bash(npx vitest run:*)",
+      "Bash(npm ci)",
       "Bash(git commit:*)",
       "Bash(git push:*)",
       "Bash(git revert:*)",
-      "Bash(gh pr create:*)",
       "Bash(git checkout:*)",
       "Bash(git restore:*)",
       "Bash(git reset:*)",
@@ -39,7 +38,57 @@
       "Bash(npm install:*)",
       "Bash(npm i:*)",
       "Bash(curl:*)",
-      "Bash(wget:*)"
+      "Bash(wget:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr ready:*)",
+      "Bash(gh pr edit:*)",
+      "Bash(gh pr comment:*)",
+      "Bash(gh issue create:*)",
+      "Bash(gh issue comment:*)",
+      "Edit(./CLAUDE.md)",
+      "Write(./CLAUDE.md)",
+      "Edit(./.github/workflows/**)",
+      "Write(./.github/workflows/**)",
+      "Edit(./package.json)",
+      "Write(./package.json)",
+      "Edit(./package-lock.json)",
+      "Write(./package-lock.json)"
+    ],
+    "ask": [],
+    "deny": [
+      "Bash(gh pr merge:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(rm -rf /:*)",
+      "Bash(yc compute instance delete:*)",
+      "Bash(yc compute disk delete:*)",
+      "Bash(yc compute snapshot delete:*)",
+      "Bash(yc compute filesystem delete:*)",
+      "Bash(yc vpc network delete:*)",
+      "Bash(yc vpc subnet delete:*)",
+      "Bash(yc vpc address delete:*)",
+      "Bash(yc vpc security-group delete:*)",
+      "Bash(yc dns zone delete:*)",
+      "Bash(yc --profile default:*)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(./.env)",
+      "Edit(./.env.*)",
+      "Write(./.env)",
+      "Write(./.env.*)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.key)",
+      "Edit(./**/*.pem)",
+      "Edit(./**/*.key)",
+      "Write(./**/*.pem)",
+      "Write(./**/*.key)",
+      "Edit(./docs/reference/**)",
+      "Write(./docs/reference/**)",
+      "Edit(./.claude/hooks/**)",
+      "Write(./.claude/hooks/**)",
+      "Edit(./.claude/settings.json)",
+      "Write(./.claude/settings.json)",
+      "Edit(./.claude/settings.local.json)",
+      "Write(./.claude/settings.local.json)"
     ]
   },
   "hooks": {
@@ -50,6 +99,19 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/rp82_audit.py pre"
+          }
+        ]
+      },
+      {
+        "matcher": "NotebookEdit|mcp__t-invest__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/rp82_audit.py pre"
           }
         ]
       }
@@ -61,6 +123,10 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/log_tool.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/rp82_audit.py post"
           }
         ]
       }
