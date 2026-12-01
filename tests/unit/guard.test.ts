@@ -358,14 +358,67 @@ describe("guard.py: git с глобальными опциями перед по
     expect(guard("git -C /tmp/x commit -m y").stderr).toContain("git -C /tmp/x commit");
   });
 
-  it("набор GIT_ASK_SUBCOMMANDS стража = подкоманды git в ask .claude/settings.json (нюанс (в) РП68 дополнения 1)", () => {
-    const src = readFileSync(GUARD, "utf8");
-    const set = /GIT_ASK_SUBCOMMANDS = \{([^}]*)\}/.exec(src)?.[1];
-    expect(set).toBeDefined();
-    const inGuard = [...set!.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]!).sort();
-    const settings = JSON.parse(readFileSync(join(process.cwd(), ".claude/settings.json"), "utf8")) as { permissions: { ask: string[] } };
-    const inAsk = settings.permissions.ask.flatMap((r) => /^Bash\(git ([a-z-]+):\*\)$/.exec(r)?.[1] ?? []).sort();
-    expect(inGuard).toEqual(inAsk);
+  // На скорости 5 (РП82, П39) прежний источник этой сверки умер: `ask` в настройках пуст, и сравнивать набор стража
+  // стало не с чем. Сверка не снимается, а переставляется на источник, который есть, — и остаётся измерением (Р-1730,
+  // Р-1723). Довод у стража тот же: префиксное правило `Bash(git <sub>…)` сравнивает начало текста команды, поэтому
+  // `git -C <путь> <sub>` правило обходит. На скорости 4 обход падал в `ask` и владельца всё-таки спрашивали; на
+  // скорости 5 он падает в `defaultMode: bypassPermissions` и проходит молча — то есть блок стража теперь не
+  // дублирует вопрос, а единственный закрывает дыру.
+  // Отсюда и состав набора: подкоманда попадает в него тогда, когда (а) у неё в настройках **есть** префиксное
+  // правило — иначе обходить нечего, и (б) РП82 считает её изменяющей, то есть журналирует (`LOG_BASH` хука) —
+  // иначе обход безвреден (`git -C <чужой репозиторий> log` ничего не портит). Пересечение двух источников и даёт
+  // ровно набор стража; руками здесь не объявлено ничего.
+  describe("набор GIT_ASK_SUBCOMMANDS стража (нюанс (в) РП68 дополнения 1, переставлен на скорость 5)", () => {
+    const AUDIT = process.env.AUDIT_HOOK_PATH ?? join(process.cwd(), ".claude/hooks/rp82_audit.py");
+    const AUDIT_BLANK = process.env.AUDIT_BLANK_PATH
+      ?? join(process.cwd(), "docs/deploy/claude/2026-11-30-rp82_audit-app-v1.1.py");
+    const SETTINGS = process.env.SETTINGS_PATH ?? join(process.cwd(), ".claude/settings.json");
+
+    /** Подкоманды git из набора GIT_ASK_SUBCOMMANDS стража. */
+    function guardSubcommands(): string[] {
+      const set = /GIT_ASK_SUBCOMMANDS = \{([^}]*)\}/.exec(readFileSync(GUARD, "utf8"))?.[1];
+      expect(set).toBeDefined();
+      return [...set!.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]!).sort();
+    }
+
+    /** Подкоманды git, у которых в настройках есть префиксное правило (любой список: allow, ask, deny). */
+    function subcommandsWithRule(): string[] {
+      const p = (JSON.parse(readFileSync(SETTINGS, "utf8")) as {
+        permissions: { allow: string[]; ask: string[]; deny: string[] };
+      }).permissions;
+      const rules = [...p.allow, ...p.ask, ...p.deny];
+      return [...new Set(rules.flatMap((r) => /^Bash\(git ([a-z-]+)[:) ]/.exec(r)?.[1] ?? []))].sort();
+    }
+
+    /** Подкоманды git, которые журнал РП82 считает изменяющими (перечень LOG_BASH хука). */
+    function subcommandsLogged(path: string): string[] {
+      const src = readFileSync(path, "utf8");
+      const list = /LOG_BASH = \[(.*?)\n\]/s.exec(src)?.[1];
+      expect(list).toBeDefined();
+      return [...new Set([...list!.matchAll(/\\bgit\\s\+([a-z-]+)\\b/g)].map((m) => m[1]!))].sort();
+    }
+
+    it("установленный хук журнала побайтно равен заготовке v1.1 — источник пригоден (Р-1730)", () => {
+      expect(readFileSync(AUDIT, "utf8")).toBe(readFileSync(AUDIT_BLANK, "utf8"));
+    });
+
+    it("набор стража = подкоманды git с префиксным правилом ∩ подкоманды git в журнале РП82", () => {
+      const withRule = subcommandsWithRule();
+      const logged = subcommandsLogged(AUDIT);
+      expect(withRule.length).toBeGreaterThan(0);
+      expect(logged.length).toBeGreaterThan(0);
+      const expected = withRule.filter((s) => logged.includes(s));
+      // Пересечение не должно совпасть ни с одним из множителей — иначе сверка вырождается в один источник.
+      expect(expected.length).toBeLessThan(withRule.length);
+      expect(expected.length).toBeLessThan(logged.length);
+      expect(guardSubcommands()).toEqual(expected);
+    });
+
+    it("прежний источник сверки мёртв: `ask` пуст, сравнивать набор стража с ним больше не с чем", () => {
+      const p = (JSON.parse(readFileSync(SETTINGS, "utf8")) as { permissions: { ask: string[] } }).permissions;
+      expect(p.ask).toEqual([]);
+      expect(guardSubcommands().length).toBeGreaterThan(0);
+    });
   });
 });
 
