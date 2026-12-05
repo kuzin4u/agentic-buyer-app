@@ -1,6 +1,8 @@
 #!/bin/bash
 # Прогон CI Платформы по ci.yml у дежурства чата (РП83): обычный пользователь ci, PostgreSQL 16, база заново.
 # Вызов: sudo bash ci-platform.sh <путь к клону agentic-ps-platform> <коммит>   → итог в /home/ci/ci-итог.txt
+# CI=1 на шаге 08 обязателен: стражи под it.runIf(process.env.CI) (перечень миграций) без него пропускаются
+# молча — замер дежурства 06.12: pg.test.ts + registry-store-pg.test.ts дают 25/25 при CI=1 и 24+1 без него.
 set -e
 SRC="$1"; REF="$2"
 [ -n "$SRC" ] && [ -n "$REF" ] || { echo "нужны: путь к клону и коммит"; exit 2; }
@@ -28,7 +30,7 @@ step 04-gen-shared npm run gen:shared:check
 step 05-check npm run check
 step 06-lint npm run lint
 step 07-build npm run build
-DATABASE_URL=postgres://platform:platform@localhost:5432/platform step 08-test npm test
+CI=1 DATABASE_URL=postgres://platform:platform@localhost:5432/platform step 08-test npm test
 step 09-install-pack npm run test:install -- --pack
 step 10-secrets python3 .claude/hooks/scan_secrets.py .
 grep -E "Test Files|Tests " /home/ci/log-08-test.txt
