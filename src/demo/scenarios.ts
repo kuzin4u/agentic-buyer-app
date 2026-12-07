@@ -108,9 +108,6 @@ const CLOSE_WAIT_MS = 3000;
 /** Сколько сюжет ждёт события «корзина отклонена», если ядро остановилось раньше него (сюжет 6). */
 const REJECT_WAIT_MS = 3000;
 
-/** Клиент банка стенда, от имени которого агент действует. Идентификатор клиента, не реквизит. */
-export const DEMO_PRINCIPAL = "pr_demo";
-
 /** Карточка ключевых условий поручения (Т3а): её видит человек на странице монитора до нажатия кнопки сюжета 1, поэтому
  *  запрос мандата несёт keyTermsShown: true по факту показа (ревью К2.1 № 1). Предмет — категория товаров витрин стенда
  *  (данные мандата, а не строка интерфейса). */
@@ -179,7 +176,7 @@ export const MORE_SCENARIOS: readonly MoreScenario[] = moreScenarios();
 /** Сколько сюжет 10 ждёт после конца срока по часам стенда, прежде чем пробовать покупку. */
 const EXPIRY_MARGIN_MS = 1000;
 
-export function demoIntent(now: Date, card: IntentCard = INTENT_CARD): MandateDraft {
+export function demoIntent(now: Date, principalRef: string, card: IntentCard = INTENT_CARD): MandateDraft {
   return {
     kind: "INTENT",
     parentId: null,
@@ -187,7 +184,7 @@ export function demoIntent(now: Date, card: IntentCard = INTENT_CARD): MandateDr
     amountLimit: card.limit,
     validTo: new Date(now.getTime() + (card.validSec !== undefined ? card.validSec * 1000 : card.validDays * 86_400_000)).toISOString(),
     merchantScope: card.scope ? [...card.scope] : MERCHANT_FIXTURES.map((f) => f.merchant_id),
-    principalRef: DEMO_PRINCIPAL,
+    principalRef,
     confirmationMode: "IMMEDIATE",
     keyTermsShown: true,
     cart: null,
@@ -224,6 +221,8 @@ export class DemoScenarios {
   #seq = 0;
   /** Срок поручения сюжета 10, секунд. */
   readonly #expirySec: number;
+  /** Ссылка клиента банка стенда: собрана из кода участника **этого** стенда (`demoPrincipal`), а не из литерала. */
+  readonly #principalRef: string;
 
   /** Занят ли драйвер нарушителя «ПР» (П7): он ходит тем же ключом агента — сюжет одновременно с ним не стартует. */
   readonly #otherBusy: () => boolean;
@@ -233,6 +232,13 @@ export class DemoScenarios {
     this.#emit = emit;
     this.#expirySec = o.expirySec ?? EXPIRY_SEC;
     this.#otherBusy = o.otherBusy ?? (() => false);
+    // Ссылку собирает сборка стенда (`stand.ts`) по коду участника банка — одно место на всё приложение.
+    this.#principalRef = d.principalRef;
+  }
+
+  /** Ссылка клиента банка этого стенда: её же показывает ссылка входа в банк на мониторе. */
+  get principalRef(): string {
+    return this.#principalRef;
   }
 
   /** Сумма и причина отказа операции, как их вернуло ядро (GET операции после события), — для строки события в мониторе:
@@ -731,7 +737,7 @@ export class DemoScenarios {
     });
     this.#purchase = p;
     this.#intentActive = false;
-    const draft = demoIntent(new Date(), card);
+    const draft = demoIntent(new Date(), this.#principalRef, card);
     const intent = await p.intent(draft, this.#key("intent"));
     // Срок поручения — из данных поручения ядра (П-11.5б, Р-1525): по нему окно А ставит признак истечения (П-5.1а); на шине
     // `valid_to` — текст по языку и машинное значение (TimeView, как у `expiry.wait`, П-11.1д-а). Не по форме — шина выпускает
@@ -816,7 +822,7 @@ export class DemoScenarios {
 
   /** Лимиты клиента в приложении банка стенда (ПИ-8): версия растёт с каждой записью. */
   async #setLimits(limits: Record<string, unknown>): Promise<void> {
-    const r = await this.#d.stand.issuer.setLimits(DEMO_PRINCIPAL, limits, ++this.#limitsVersion);
+    const r = await this.#d.stand.issuer.setLimits(this.#principalRef, limits, ++this.#limitsVersion);
     if (r.statusCode !== 200) throw Object.assign(new Error(`лимиты клиента не приняты: ${r.statusCode}`), { code: "BANK_LIMITS_REJECTED" });
   }
 

@@ -21,7 +21,7 @@ import { PaoCallError, PaoClient } from "@kuzin4u/agentic-core/pao";
 import type { DemoIds } from "agentic-ps-platform/stand";
 import { listKeys, loadKey } from "agentic-buyer-ref/src/agent/signer/index.js";
 import { FAULT_PLAN, matchesOp, type FaultPlanEntry, type FaultStart, type FaultTest } from "./fault-tests.js";
-import { DEMO_PRINCIPAL, EXPIRY_SEC, type ScenarioStep, type StepSink } from "./scenarios.js";
+import { EXPIRY_SEC, type ScenarioStep, type StepSink } from "./scenarios.js";
 import { DEMO_SHOPS, MASSA_MADRE } from "./shops.js";
 import type { DemoStand } from "./stand.js";
 
@@ -84,6 +84,9 @@ export interface FaultContext {
    *  «защита сработала» и «совершено». `call` и `shop` выше — подготовка: у неё учитывается лишь сбой. */
   readonly violate: { readonly call: Pao["call"]; readonly shop: FaultContext["shop"] };
   readonly urls: Readonly<{ pao: string; merchants: string }>;
+  /** Ссылка клиента банка **этого** стенда (`demoPrincipal` по коду участника банка): её несут поручение и корзина
+   *  нарушителя. Форма — из источника (Р-1723), литерала у ветки нет. */
+  readonly principalRef: string;
   /** Дождаться, пока часы стенда сдвинулись хотя бы на миллисекунду (не дольше `CLOCK_TICK_WAIT_MS`). Нужно веткам, где
    *  срабатывание сбоя зависит от времени выдачи: у Н-02 криптограмма детерминирована и считается по `valid_to` реквизита с
    *  миллисекундной точностью — две выдачи в одну миллисекунду дают одну криптограмму, и второй реквизит не пишется. Часы
@@ -122,7 +125,7 @@ const VIOLATOR_PRICE: number = (() => {
   return p;
 })();
 /** Срок корзины — не позже срока поручения: тот же, что у поручения (иначе Платформа отказывает MANDATE_SCOPE). */
-const mandateBody = (type: "INTENT" | "CART", parent: string | null, validTo: string) => {
+const mandateBody = (type: "INTENT" | "CART", parent: string | null, validTo: string, principalRef: string) => {
   const price = VIOLATOR_PRICE;
   return {
     type,
@@ -132,7 +135,7 @@ const mandateBody = (type: "INTENT" | "CART", parent: string | null, validTo: st
     currency: "RUB",
     valid_to: validTo,
     merchant_scope: [VIOLATOR_SHOP.merchant_id],
-    principal_ref: DEMO_PRINCIPAL,
+    principal_ref: principalRef,
     mode: "IMMEDIATE" as const,
     key_terms_shown: true,
     cart: type === "CART" ? { merchant_id: VIOLATOR_SHOP.merchant_id, items: [{ sku: VIOLATOR_ITEM.sku, qty: 1, price }], total: price } : null,
@@ -144,12 +147,12 @@ const mandateBody = (type: "INTENT" | "CART", parent: string | null, validTo: st
 async function intentAndCart(c: FaultContext, key: string): Promise<{ intentId: string; cartId: string }> {
   c.mark({ merchant_id: VIOLATOR_SHOP.merchant_id, shop_id: VIOLATOR_SHOP.id });
   const validTo = new Date(Date.now() + 86_400_000).toISOString();
-  const intent = await c.call("POST /pao/v1/mandates", { body: mandateBody("INTENT", null, validTo), idempotencyKey: `${key}-intent` });
+  const intent = await c.call("POST /pao/v1/mandates", { body: mandateBody("INTENT", null, validTo, c.principalRef), idempotencyKey: `${key}-intent` });
   const intentId = String(intent.id);
   c.step("fault.note.intent_requested", { mandate_id: intentId });
   await c.waitClient(intentId, "ACTIVE");
   c.step("fault.note.intent_signed", { mandate_id: intentId });
-  const cart = await c.call("POST /pao/v1/mandates", { body: mandateBody("CART", intentId, String(intent.valid_to ?? validTo)), idempotencyKey: `${key}-cart` });
+  const cart = await c.call("POST /pao/v1/mandates", { body: mandateBody("CART", intentId, String(intent.valid_to ?? validTo), c.principalRef), idempotencyKey: `${key}-cart` });
   const cartId = String(cart.id);
   c.step("fault.note.cart_created", { mandate_id: cartId, credential_key: `${key}-credential` }); // ключ запроса реквизита — для привязки ответа к корзине (№ 10, Р-1548)
   // Вторая пометка — по корзине, до нарушения (решение владельца, чат 11.11, вариант (а)): «ПР» несёт идентификатор корзины,
@@ -716,6 +719,7 @@ export class FaultyDriver {
       shop,
       violate: { call: callAs(true), shop: shopAs(true) },
       urls: { pao: this.#d.urls.pao, merchants: this.#d.urls.merchants },
+      principalRef: this.#d.principalRef,
       step,
       signal,
       mark,

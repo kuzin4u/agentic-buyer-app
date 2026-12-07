@@ -4,7 +4,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { BusItem, MonitorEvent, ScenarioLine } from "../../src/demo/bus.js";
 import { MESSAGES } from "../../src/demo/i18n.js";
-import { DEMO_PRINCIPAL } from "../../src/demo/scenarios.js";
 import { startDemo, type Demo } from "../../src/demo/run.js";
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -78,7 +77,8 @@ describe("сюжет 3: отказ — превышен лимит клиент�
       amount: { minor: (card.params.total as { minor: number }).minor, currency: "RUB" },
     });
     // Лимит снят: у клиента в банке пустой набор лимитов.
-    const limits = await demo.stand.stand.issuer.getLimits(DEMO_PRINCIPAL);
+    // Ссылка клиента — у живого стенда (`scenarios.principalRef`), а не литералом: форму задаёт ПИ-8 Платформы.
+    const limits = await demo.stand.stand.issuer.getLimits(demo.scenarios.principalRef);
     expect(limits.statusCode).toBe(200);
     expect(JSON.stringify(limits.body)).not.toContain("per_operation");
     await demo.scenarios.settled();
@@ -104,6 +104,6 @@ describe("сюжет 3: отказ — превышен лимит клиент�
     await until(after(n, "aborted"));
     await until(after(n, "bank.limit_reset"));
     await demo.scenarios.settled();
-    expect(JSON.stringify((await demo.stand.stand.issuer.getLimits(DEMO_PRINCIPAL)).body)).not.toContain("per_operation");
+    expect(JSON.stringify((await demo.stand.stand.issuer.getLimits(demo.scenarios.principalRef)).body)).not.toContain("per_operation");
   });
 });

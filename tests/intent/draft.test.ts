@@ -47,7 +47,8 @@ const PHRASE = "хлеб на выходные, до 1000 ₽, один раз";
 /** Шаблон стенда в форме порта: предмет, предел и продавцы — из сюжета 1, срок — момент времени (перевод «7 дней» в
  *  момент делает тот, кто подаёт шаблон), режим подтверждения — из `demoIntent`, где его и держит стенд. */
 function standTemplate(card = DEMO_TEMPLATE_CARD): IntentTemplate {
-  const core = demoIntent(new Date(NOW), card);
+  // Ссылка клиента в шаблоне не участвует — значение своё, отличное от стендового (разные сущности — разные значения).
+  const core = demoIntent(new Date(NOW), "bank:template-issuer:prn_template", card);
   // Подписи — из **источника стенда** (`intentCardLabels`), формула здесь не повторяется (ревью К2 В3).
   const labels = intentCardLabels(card);
   return {

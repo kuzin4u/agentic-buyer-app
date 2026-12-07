@@ -35,9 +35,23 @@ export interface DemoUrls {
   readonly upk: string;
 }
 
+/** Непрозрачная часть ссылки клиента демо-стенда — наша. */
+export const DEMO_PRINCIPAL_PART = "prn_demo";
+
+/** Ссылка клиента банка стенда: **форма — из источника** (Р-1723). С Платформы v0.50.0 (переход п. 3) ПИ-8 принимает
+ *  только `bank:<код участника банка>:prn_<непрозрачная часть>`; прежняя форма `pr_…` отвергается 400 `REQUEST_INVALID`
+ *  ещё до записи лимитов. Код банка берётся **у стенда** (`participant_code` эмитента) и литералом не пишется:
+ *  иначе копия разошлась бы со стендом молча. Разбор у Платформы идёт от **последнего** `:prn_`, поэтому код участника
+ *  с двоеточиями (у стенда он такой) ссылку не ломает. */
+export const demoPrincipal = (issuerCode: string): string => `bank:${issuerCode}:${DEMO_PRINCIPAL_PART}`;
+
 export interface DemoStand {
   readonly stand: Stand;
   readonly merchants: MerchantsStand;
+  /** Клиент банка стенда, от имени которого агент действует (идентификатор клиента, не реквизит): собран
+   *  `demoPrincipal` по коду участника **этого** стенда. Одно место на приложение — сюжеты, драйвер «ПР» и монитор
+   *  берут ссылку отсюда. */
+  readonly principalRef: string;
   readonly agent: AgentCore;
   /** Журнал ядра агента: его читает консоль агента. */
   readonly journal: MemoryJournal;
@@ -243,6 +257,7 @@ export async function startDemoStand(o: { lang?: Lang; passMs?: number; faults?:
       agent: a,
       journal,
       agentCode: fixture.agent_code,
+      principalRef: demoPrincipal(s.issuer.participant_code),
       urls: { pao, merchants: merchantsUrl, bankApp, upk },
       faults,
       actions: faults || actionsOnly,

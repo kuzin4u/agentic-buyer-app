@@ -7,7 +7,7 @@ import { lastCardMerchant, StandFaults } from "./stand-faults.js";
 import { loadSituationTitles } from "./situations.js";
 import { buildDiagSnapshot } from "./diag.js";
 import { t, type Lang } from "./i18n.js";
-import { DEMO_PRINCIPAL, DemoScenarios, INTENT_CARD, INTENT_CARD_UPK, moreScenarios } from "./scenarios.js";
+import { DemoScenarios, INTENT_CARD, INTENT_CARD_UPK, moreScenarios } from "./scenarios.js";
 import { pultActions } from "./pult-actions.js";
 import { startMonitorServer, type MonitorServer } from "./server.js";
 import { TRAINING_MERCHANTS } from "./shops.js";
@@ -122,7 +122,7 @@ export async function startDemo(o: DemoOptions = {}): Promise<Demo> {
       // Карточка сюжета 10 — с тем же сроком, что у сюжетов (Т3а).
       moreScenarios: moreScenarios(o.expirySec),
       // Одноразовая ссылка входа клиента банка стенда: банк его уже опознал (эмулятор), подпись — на экране банка.
-      bankLogin: () => `${stand.urls.bankApp}${stand.stand.bankApp.session(DEMO_PRINCIPAL)}`,
+      bankLogin: () => `${stand.urls.bankApp}${stand.stand.bankApp.session(sc.principalRef)}`,
       // Реестры диагностики импортирует сборка контура; экраны DEMO-2 видят только снимок (Р-1246 п. 3, Р-1273 п. 3).
       diag: buildDiagSnapshot(),
       // Экран «Интерпретация» (К1.4): на локальном стенде эмуляторы — банк и продавцы (П2 п. 2).

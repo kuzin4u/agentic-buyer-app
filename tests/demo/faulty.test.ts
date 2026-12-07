@@ -861,7 +861,9 @@ describe("драйвер нарушителя «ПР» — при режиме �
       }
       void n;
       // wakeEvents (П-11.3г) — только сигнал ленте событий ядра: ни ядра, ни эмулятора банка ветка не получает.
-      expect(keys).toEqual(["call", "mark", "shop", "signal", "step", "urls", "violate", "waitClient", "waitClockTick", "wakeEvents"]);
+      // `principalRef` (Г3.1а) — ссылка клиента банка стенда, которую несут поручение и корзина нарушителя: данные, а не
+      // полномочие. Подписать, подтвердить или отозвать за клиента ею нельзя, и собирает её сборка стенда, не ветка.
+      expect(keys).toEqual(["call", "mark", "principalRef", "shop", "signal", "step", "urls", "violate", "waitClient", "waitClockTick", "wakeEvents"]);
       expect(signCalls(callsFrom)).toEqual([]);
       expect(demo.stand.merchantCalls().slice(merchantsFrom)).toEqual([]);
     });
