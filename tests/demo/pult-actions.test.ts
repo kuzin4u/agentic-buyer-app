@@ -368,6 +368,36 @@ describe("кнопки реакции на живом стенде с насто
     expect(events().some((e) => e.what === "operation.authorized" && e.ids.mandate_id === p.cart)).toBe(false);
   });
 
+  it("П2 доп. 8 (Г3.2): v0.50.0 — чтение запроса подтверждения по отозванному мандату даёт агенту REJECTED, и агент останавливается по протоколу", async () => {
+    // Случай дополнения 6 на новой версии стенда: прежде `PENDING` закрывало только истечение срока, с v0.50.0 его
+    // закрывает **само чтение** (`dist/pao/routes.js`: при `PENDING` и отозванном мандате чтение переводит в `REJECTED`).
+    // Вызывает случай пульт — кнопка «Отозвать поручение», — значит нужен тест с настоящим агентом (доп. 6, последний абзац).
+    const p = await toPendingConfirmation();
+    const callsFrom = demo.stand.stand.calls().length;
+    const r = (await (await post(`/pult/act/revoke?mandate=${p.intent}`)).json()) as Reaction;
+    expect(r).toMatchObject({ action: "revoke", outcome: "done", result: { ok: true } });
+    // Агент остановился сам и назвал причину **ядра** — не «истёк срок» и не «прервано»: это и есть действие по протоколу.
+    await demo.scenarios.settled();
+    // Запись стенда: запрос закрыт отзывом мандата, `confirmation_ref` пуст — состояние измерено, а не объявлено.
+    const rec = await demo.stand.stand.confirmations.get(p.confirmation);
+    expect(rec).toMatchObject({ status: "REJECTED", confirmation_ref: null, closed: { reason: "MANDATE_REVOKED" } });
+    // Чтение запроса агентом после отзыва — в журнале обращений стенда: агент перечитывает, а не догадывается.
+    const reads = demo.stand.stand
+      .calls()
+      .slice(callsFrom)
+      .filter((c) => c.method === "GET" && c.path === `/pao/v1/confirmations/${p.confirmation}`);
+    expect(reads.map((c) => c.status)).toEqual([200]);
+    // Причину остановки называет **ядро**, сюжет её только показывает: на этом пути это `OPERATION_RESULT_UNCONFIRMED`
+    // (не `CONFIRMATION_REJECTED`, как при отказе человека на странице УПК в сюжете 7 — там решение принял клиент).
+    // Значение снято измерением, а не выведено из ожидания: перестанет стенд закрывать запрос — придёт
+    // `CONFIRMATION_EXPIRED` по сроку, и проверка покраснеет здесь.
+    const stop = steps().filter((s) => s.seq > p.n && s.step === "failed");
+    expect(stop.map((s) => s.params.code)).toEqual(["OPERATION_RESULT_UNCONFIRMED"]);
+    // Оплаты нет ни шагом сюжета, ни событием Платформы (инвариант 6).
+    expect(steps().some((s) => s.seq > p.n && s.step === "outcome" && s.params.status === "AUTHORIZED")).toBe(false);
+    expect(events().some((e) => e.what === "operation.authorized" && e.ids.mandate_id === p.cart)).toBe(false);
+  });
+
   it("П-8.2 (Р-1531): в режиме показа журнала стенда нет — у реакции «журнал недоступен», «упреждено» не ставится", async () => {
     // Своё нажатие (ревью П-8.2 № 8): тест не зависит от реакций прошлых тестов.
     const p = await toPendingConfirmation();
