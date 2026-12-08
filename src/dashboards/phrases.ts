@@ -107,9 +107,10 @@ const scenario: Readonly<Record<string, Phrase>> = {
   "client.confirm_failed": p("Эмулятор клиента: решение по запросу[ {confirmation_id}] не прошло[ — {code}]", "Client emulator: the decision on request[ {confirmation_id}] failed[ — {code}]"),
   "client.revoked": p("Эмулятор клиента: отозвал поручение[ {mandate_id}] в банке", "Client emulator: revoked mandate[ {mandate_id}] in the bank"),
   "client.revoke_failed": p("Эмулятор клиента: отзыв поручения[ {mandate_id}] не прошёл[ — {code}]", "Client emulator: revoking mandate[ {mandate_id}] failed[ — {code}]"),
-  // Сбой стенда «П», взведённый человеком (П-11.2б).
-  "stand_fault.armed": p("Сбой стенда (П) {test} взведён человеком[ — продавец {merchant_id}]", "Stand fault (П) {test} armed by a person[ — merchant {merchant_id}]"),
-  "stand_fault.disarmed": p("Сбой стенда (П) {test} снят человеком", "Stand fault (П) {test} disarmed by a person"),
+  // Сбой стенда «П» (П-11.2б): **кто взвёл** — подстановкой `{by}`, словами `BY_WORDS` (провенанс взвода, решение владельца
+  // 08.12.2026). Безусловного «человеком» в тексте больше нет: взвести может и прогон показа.
+  "stand_fault.armed": p("Сбой стенда (П) {test} взведён {by}[ — продавец {merchant_id}]", "Stand fault (П) {test} armed {by}[ — merchant {merchant_id}]"),
+  "stand_fault.disarmed": p("Сбой стенда (П) {test} снят {by}", "Stand fault (П) {test} disarmed {by}"),
   "fault.failed": p("Нарушитель (ПР): нарушение {test} не разыграно — {code}", "Violator (ПР): violation {test} not played — {code}"),
   "run.expired": p("Начат сюжет 10 «Срок поручения истёк»", "Scenario 10 “The mandate has expired” started"),
   "expiry.wait": p("Поручение[ {mandate_id}] действует до {valid_to} — сюжет ждёт конца срока", "Mandate[ {mandate_id}] is valid until {valid_to} — the scenario waits for it to expire"),
@@ -186,6 +187,19 @@ const console_: Readonly<Record<string, Phrase>> = {
  *  причина не пропала; коды пяти сюжетов демо-стенда словарь покрывает (тест). Тексты реестров (для оператора) сюда не
  *  попадают: они — только в служебном виде экрана. «Оплачено» — только у события Платформы (инвариант 6), поэтому
  *  ответ витрины PAID — «заказ оплачен» со слов продавца, итог AUTHORIZED — «операция авторизована». */
+/** Кто взвёл сбой стенда (`by`, провенанс взвода) — словами: на шине и в журнале это значение (`operator`, `test`), а в
+ *  тексте человека кодов нет (З2). Значения — те же, что у `by` реакций пульта (`ReactionBy`, источник — `Reaction.by`);
+ *  слова те же, что в словаре монитора (`by.*` в `src/demo/i18n.ts`) — сверяется тестом, чтобы линии не разошлись. */
+export const BY_WORDS: Readonly<Record<string, Phrase>> = {
+  // Предлог — в слове: en-шаблон «armed {by}», иначе «armed by with no “who” mark» у названного пробела ниже.
+  operator: p("человеком", "by a person"),
+  test: p("прогоном показа", "by the show run"),
+};
+
+/** Признак не пришёл: **названный пробел**, а не пустое место. Фраза «Сбой стенда (П) Н-11 снят » без субъекта читается
+ *  легче всего как недосказанное «человеком» — ровно то ложное «да», против которого провенанс и введён (П26). */
+export const BY_UNKNOWN: Phrase = p("без пометки «кто»", "with no “who” mark");
+
 export const CODE_WORDS: Readonly<Record<string, Phrase>> = {
   // ответы витрины и итоги операции
   PAID: p("заказ оплачен", "order paid"),

@@ -103,7 +103,13 @@
       l.step.startsWith("fault."); // нарушитель (ПР) — драйвер приложения (П7): каждый шаг с пометкой
     li.className = stop ? "step warn" : l.step === "outcome" ? "step outcome" : "step";
     li.textContent = time(l.at) + "  ";
-    for (const node of fillNodes(m["step." + l.step] || l.step, l.params)) li.appendChild(node);
+    // Кто взвёл сбой стенда (провенанс взвода, решение владельца 08.12.2026): на шине признак — значение (`operator`,
+    // `test`), на экране — слова словаря (К1.4а: кодов в тексте человека нет). Незнакомое значение остаётся как есть,
+    // а не исчезает: пропажа пометки читалась бы как «взвёл человек» — ровно то ложное «да», против которого признак и введён.
+    const params = /\{by\}/.test(m["step." + l.step] || "")
+      ? { ...l.params, by: typeof l.params.by === "string" ? m["by." + l.params.by] || l.params.by : m["by.unknown"] }
+      : l.params;
+    for (const node of fillNodes(m["step." + l.step] || l.step, params)) li.appendChild(node);
     consoleList.insertBefore(li, consoleList.firstChild);
     while (consoleList.childElementCount > MAX_ROWS) consoleList.removeChild(consoleList.lastChild);
     document.getElementById("console-empty").hidden = true;

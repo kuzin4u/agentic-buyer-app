@@ -5,7 +5,7 @@
 // Таблицы читаются только по собственным ключам (`own`): имя из записи — данные, не ключ прототипа (ревью К1.3 Б1).
 import type { DiagAction, DiagComponent, DiagEntryWire, DiagRegistryId, DiagSnapshot, DiagSource, DiagTexts, WireItem, WireLang, WireMoney, WireMonitorEvent } from "./wire.js";
 import { WIRE_ID_KEYS } from "./wire.js";
-import { CODE_WORDS, PHRASES, type Phrase } from "./phrases.js";
+import { BY_UNKNOWN, BY_WORDS, CODE_WORDS, PHRASES, type Phrase } from "./phrases.js";
 
 export const STAGES = ["mandate", "search", "cart", "payment", "confirmation", "outcome", "revoke", "service"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -247,6 +247,14 @@ export function codeWords(v: string, lang: WireLang): string {
  *  (сумма или код не пришли — ревью К1.3 № 9, № 10). Скобки разбираются в шаблоне до подстановки данных. */
 function fill(p: Phrase, params: Readonly<Record<string, unknown>>): Texts {
   const value = (k: string, lang: WireLang) => {
+    // Кто взвёл (провенанс взвода) — **до** общей проверки «параметра нет»: значение показывается словами, незнакомое
+    // остаётся как есть, а отсутствие признака — названный пробел (`BY_UNKNOWN`), не пустое место. Пустое место в
+    // «Сбой стенда (П) Н-11 снят » читалось бы как недосказанное «человеком» — то ложное «да», против которого
+    // провенанс и введён (П26). Поэтому ветка стоит первой и ничего не возвращает пустым.
+    if (k === "by") {
+      const b = params["by"];
+      return typeof b === "string" ? (own(BY_WORDS, b)?.[lang] ?? b) : BY_UNKNOWN[lang];
+    }
     if (!Object.hasOwn(params, k)) return "";
     const v = params[k];
     return CODE_PARAMS.has(k) && typeof v === "string" ? codeWords(v, lang) : fmt(v, lang);
@@ -396,7 +404,7 @@ const STEP_STAGE: Readonly<Record<string, Stage>> = {
   fault: "service",
   // Эмулятор клиента «Авто» (П5, доп. 1): пометка действия за клиента; сам факт (подпись, решение) — запись стенда.
   client: "service",
-  // Сбой стенда «П», взведённый человеком (П-11.2б): настройка стенда, не стадия покупки.
+  // Сбой стенда «П» (П-11.2б), взведённый человеком или прогоном показа: настройка стенда, не стадия покупки.
   stand_fault: "service",
   failed: "outcome",
   aborted: "service",
@@ -457,7 +465,7 @@ function interpretScenario(item: Extract<WireItem, { stream: "scenario" }>, env:
   // квалификации не получает. Признак — имя шага: параметр `source: "client-emulator"` есть на шине, но линия дашбордов его не
   // несёт (WIRE_SCENARIO_PARAMS), поэтому префикс `client.` закреплён за эмулятором — шагов сюжета с ним нет.
   const byEmulator = head === "client";
-  // Сбой стенда «П» человеком (П-11.2б) — не действие агента: участник — Платформа (эмулятор), потому что стенд сам называет
+  // Сбой стенда «П» (П-11.2б) — не действие агента: участник — Платформа (эмулятор), потому что стенд сам называет
   // сбои своего перечня «сбоем Платформы» (РП75 п. 3, `dist/stand/demo.js`); образец — шаги оператора Системы `operator.*`.
   const byStand = head === "stand_fault";
   const actor = byEmulator ? "client" : byStand ? "platform" : own(STEP_ACTOR, l.step) ?? "agent";

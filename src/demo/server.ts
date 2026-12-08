@@ -12,7 +12,7 @@ import type { Role } from "../dashboards/interpret.js";
 import { localStandSource } from "../dashboards/source.js";
 import { INSTANCE_HEADER, STAND_LOG_HEADER, type DiagSnapshot } from "../dashboards/wire.js";
 import type { BusItem, MonitorBus } from "./bus.js";
-import { isStandFaultTest, type StandFaultResult, type StandFaultTest } from "./stand-faults.js";
+import { isStandFaultBy, isStandFaultTest, type StandFaultBy, type StandFaultResult, type StandFaultTest } from "./stand-faults.js";
 import { createControlFeed, type ControlFeed, type ControlFeedEvent } from "../dashboards/control-feed.js";
 import { interpretPage } from "./dash.js";
 import { controlPage } from "./dash-control.js";
@@ -90,11 +90,11 @@ export interface MonitorServerOptions {
   /** Эмулятор клиента «Решения людей: Авто» (П5, доп. 1) — только при режиме сбоев: маршрут `POST /client/auto/on|off`
    *  (Р-1499). Нет — маршрута нет (404). Сервер только передаёт команду: за клиента он ничего не делает. */
   clientEmulator?: { setAuto(on: boolean): boolean; readonly auto?: boolean };
-  /** Взвод и снятие сбоев стенда «П» человеком (П-11.2б) — только при режиме сбоев: маршрут
-   *  `POST /stand-fault/<Н-xx>/arm|disarm`. Нет — маршрута нет (404). */
+  /** Взвод и снятие сбоев стенда «П» (П-11.2б) — только при режиме сбоев: маршрут `POST /stand-fault/<Н-xx>/arm|disarm`.
+   *  Нет — маршрута нет (404). Признак `by` — кто взвёл (провенанс взвода): обязателен, умолчания нет. */
   standFaults?: {
-    arm(test: StandFaultTest, q: URLSearchParams): StandFaultResult;
-    disarm(test: StandFaultTest): StandFaultResult;
+    arm(test: StandFaultTest, q: URLSearchParams, by: StandFaultBy): StandFaultResult;
+    disarm(test: StandFaultTest, by: StandFaultBy): StandFaultResult;
     armedTarget(test: StandFaultTest): { readonly shop_id?: string; readonly merchant_id?: string } | undefined;
   };
   /** Снимок реестров диагностики для дашбордов DEMO-2 (`GET /api/diag`, Р-1273 п. 3). Нет — 404. */
@@ -397,7 +397,22 @@ export async function startMonitorServer(o: MonitorServerOptions): Promise<Monit
       }
       if (req.method !== "POST" || !m || test === undefined || !isStandFaultTest(test)) return send(res, 404, plain, t(lang, "http.not_found"));
       if (!origins.has(req.headers.origin ?? "")) return send(res, 403, plain, t(lang, "http.forbidden"));
-      const r = m[2] === "arm" ? o.standFaults.arm(test, u.searchParams) : o.standFaults.disarm(test);
+      // Кто взвёл (провенанс взвода, решение владельца 08.12.2026): признак обязателен и умолчания не имеет — ни у взвода,
+      // ни у снятия. Повтор параметра (`by=operator&by=test`) — отказ, как у кнопок реакции (ревью Б-К4 № Н2): какое из двух
+      // считать взводом, маршрут не решает. Нет признака или он не из перечня — 400 BAD_OPTION, до обращения к стенду.
+      // Форма отказа — не своя, а **выведенная из источника** того же понятия (`pult-act.ts`, Р-1723): признака нет —
+      // `BY_REQUIRED`, значение не из перечня или параметр повторён — `BAD_PARAMS`. Повтор (`by=operator&by=test`) — отказ:
+      // какое из двух считать взводом, маршрут не решает. Слить всё в `BAD_OPTION` нельзя: человек на пульте не отличил бы
+      // забытый признак от настройки не из перечня стенда, а это разные его ошибки.
+      const all = u.searchParams.getAll("by");
+      const one = all.length > 1 ? "" : (all[0] ?? null);
+      if (one === null) return send(res, 400, "application/json; charset=utf-8", JSON.stringify({ ok: false, code: "BY_REQUIRED" }));
+      if (!isStandFaultBy(one)) return send(res, 400, "application/json; charset=utf-8", JSON.stringify({ ok: false, code: "BAD_PARAMS" }));
+      const by: StandFaultBy = one;
+      // Провенанс прогона (П26): признак липкий — взвод с `by=test` поднимает «роль оператора играл прогон» навсегда, и
+      // акт выходит с пометкой. Поднимается и взводом, и снятием: сбой, снятый прогоном, — такое же его действие.
+      provenance.press(by);
+      const r = m[2] === "arm" ? o.standFaults.arm(test, u.searchParams, by) : o.standFaults.disarm(test, by);
       return send(res, r.ok ? 200 : r.code === "BAD_OPTION" ? 400 : 409, "application/json; charset=utf-8", JSON.stringify(r));
     }
     // «Решения людей: Авто» (П5 п. 4, доп. 1; Р-1499): только POST, только при эмуляторе (его создаёт лишь сборка `run.ts` при

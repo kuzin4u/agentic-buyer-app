@@ -36,7 +36,7 @@ export interface Demo {
   readonly faulty?: FaultyDriver;
   /** Эмулятор клиента «Авто» — только при режиме сбоев (П5); без флага его нет. */
   readonly clientEmulator?: ClientEmulator;
-  /** Взвод и снятие сбоев стенда «П» человеком (П-11.2б) — только при режиме сбоев. */
+  /** Взвод и снятие сбоев стенда «П» (П-11.2б) — только при режиме сбоев; «кто взвёл» обязателен (провенанс взвода). */
   readonly standFaults?: StandFaults;
   readonly monitor: MonitorServer;
   close(): Promise<void>;
@@ -98,7 +98,7 @@ export async function startDemo(o: DemoOptions = {}): Promise<Demo> {
       ? new ClientEmulator({ issuer: stand.stand.issuer, answerCart: (agree) => sc.answerCart(agree), subscribe: (fn) => b.subscribe(fn), emit: (s) => b.scenario(s) })
       : undefined;
     emulator = clientEmulator;
-    // Сбои стенда «П» человеком (П-11.2б): только при режиме сбоев; витрина по умолчанию — карточка идущего прогона (В8).
+    // Сбои стенда «П» (П-11.2б): только при режиме сбоев; витрина по умолчанию — карточка идущего прогона (В8).
     const standFaults =
       stand.faults && stand.stand.demo
         ? new StandFaults({

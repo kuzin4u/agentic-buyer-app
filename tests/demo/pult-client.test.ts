@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { pultPage } from "../../src/demo/dash-pult.js";
 import { STAND_FAULT_TESTS } from "../../src/demo/stand-faults.js";
+import { REACTION_BY } from "../../src/demo/pult-act.js";
 import { REACTION_RECORDS } from "../../src/pult/reactions.js";
 import { ACC1_EXPORT_LABEL, ACC1_EXPORTS } from "../../src/pult/acc1.js";
 import { loadBrand } from "../../src/demo/server.js";
@@ -1363,14 +1364,25 @@ describe("«Поломки» и «Авто» на пульте (видимая �
     env.document.dispatchEvent(new FakeEvent("pult:select", { detail: { tx: "T1" } }));
     faultBtn(env, "Н-03", "arm").click();
     faultBtn(env, "Н-02", "arm").click();
-    expect(calls).toEqual([`/stand-fault/${encodeURIComponent("Н-04")}/arm`, `/stand-fault/${H03}/arm?merchant_id=m-shop1`, `/stand-fault/${encodeURIComponent("Н-02")}/arm`]);
+    // `by=operator` у каждого взвода — провенанс взвода (решение владельца 08.12.2026): со страницы пульта нажимает
+    // человек, и признак обязателен; без него маршрут отвечает 400, а кнопка — «отказано».
+    expect(calls).toEqual([
+      `/stand-fault/${encodeURIComponent("Н-04")}/arm?by=operator`,
+      `/stand-fault/${H03}/arm?merchant_id=m-shop1&by=operator`,
+      `/stand-fault/${encodeURIComponent("Н-02")}/arm?by=operator`,
+    ]);
     await tick();
     expect(result(env, "Н-03")).toBe(`${ru("faults.armed")} · m-shop1`);
     expect(result(env, "Н-02")).toBe(ru("faults.armed"));
     // Отказ сервера — «отказано» с кодом, не «сделано»; ответ не JSON (403 текстом) — «отказано · HTTP 403» (ревью № 6).
+    const beforeDisarm = calls.length;
     faultBtn(env, "Н-03", "disarm").click();
     await tick();
     expect(result(env, "Н-03")).toBe(`${ru("faults.refused")} · NOT_ARMED`);
+    // Признак обязателен и у снятия (провенанс взвода): без него человек получал бы 400 BY_REQUIRED. Значение — из
+    // источника перечня (`REACTION_BY`), а не литералом; «кто нажал на странице» — человек, то есть первое значение.
+    expect(calls.slice(beforeDisarm)).toEqual([`/stand-fault/${H03}/disarm?by=${REACTION_BY[0]}`]);
+    expect(REACTION_BY[0]).toBe("operator");
     env.window.fetch = () => Promise.resolve({ status: 403, json: () => Promise.reject(new SyntaxError("text")) });
     faultBtn(env, "Н-11", "arm").click();
     await tick();

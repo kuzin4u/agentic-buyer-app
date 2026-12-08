@@ -1571,7 +1571,9 @@
         if (out) out.textContent = label("faults.shop_ambiguous");
         return;
       }
-      const q = m ? "?" + new URLSearchParams({ merchant_id: m }).toString() : "";
+      // Кто взвёл: со страницы пульта нажимает человек — `by=operator`, и признак обязателен (провенанс взвода, решение
+      // владельца 08.12.2026). Прогон показа подаёт `by=test` своим путём, а не отсюда.
+      const q = "?" + new URLSearchParams(m ? { merchant_id: m, by: "operator" } : { by: "operator" }).toString();
       if (out) out.textContent = label("act.sending");
       post("/stand-fault/" + encodeURIComponent(test) + "/" + op + q, (body) => {
         if (!out || lastPress[test] !== n) return;
