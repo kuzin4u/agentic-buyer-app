@@ -7,11 +7,30 @@ const doc = () =>
   fromHtml(`<!doctype html><html><body><div id="a" class="x y" data-card="C1"><span class="cur" aria-current="location">t</span><input type="text"></div></body></html>`);
 
 describe("подменённый DOM (tests/support/fake-dom.ts)", () => {
-  it("неподдержанный селектор — ошибка, а не совпадение", () => {
+  it("неподдержанный селектор — ошибка безусловная, а не совпадение: левое звено может не найтись", () => {
     const d = doc();
-    for (const bad of ["#a", "div > span", "div span", "a + b", "a ~ b", "input:checked", ""]) {
+    // `tr + tr` и `a + b` — разобранный случай 08.12 (ревью #issuecomment-7511600563): слева `tr` и `a` в этой
+    // разметке нет вовсе. Пока части проверялись «по ходу» поиска, `flatMap` на опустевшем наборе дальше никого не
+    // звал, и `+` не проверялся — селектор молча давал `null`, то есть тест с ним не краснел бы никогда.
+    for (const bad of ["div > span", "a + b", "a ~ b", "tr + tr", "div + span", "input:checked", ""]) {
       expect(() => d.querySelector(bad), bad).toThrow(/селектор не поддержан/);
+      expect(() => d.querySelectorAll(bad), bad).toThrow(/селектор не поддержан/);
     }
+    // Пробел в `matches` — ошибка и дальше: принадлежность предку по одному узлу не проверяется.
+    expect(() => d.getElementById("a")!.matches("div span")).toThrow(/селектор не поддержан/);
+    expect(() => d.getElementById("a")!.closest("div span")).toThrow(/селектор не поддержан/);
+  });
+
+  it("поддержанный потомок и `#id`: `#a` — тот же узел, что getElementById; `div span` — SPAN", () => {
+    const d = doc();
+    const a = d.getElementById("a")!;
+    expect(d.querySelector("#a")).toBe(a);
+    expect(d.querySelectorAll("#a")).toEqual([a]);
+    expect(d.querySelector("div span")!.tagName).toBe("SPAN");
+    expect(d.querySelectorAll("div span").map((x) => x.tagName)).toEqual(["SPAN"]);
+    expect(d.querySelectorAll("div span.cur")).toEqual([d.querySelector("span")]);
+    // Левое звено не нашлось — пустой набор, а не ошибка: поддержанные части, нечего искать.
+    expect(d.querySelectorAll("table tr")).toEqual([]);
   });
 
   it("поддержанные: тег, класс, атрибут, атрибут со значением, :not, список; getElementById; dataset", () => {
