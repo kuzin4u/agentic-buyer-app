@@ -1,10 +1,12 @@
 // К2.3б DEMO-2: лента «Контроля» — прогоны поверх ленты интерпретаций, вердикт владельца (только после срока, фиксирует итог,
 // при котором поставлен), пометки раннего запуска, прогон без паспорта, выгрузка Markdown для акта ACC-1 (Р-1395, Р-1396).
 import { describe, expect, it } from "vitest";
+import { splitRuns } from "../../src/dashboards/control.js";
 import { createControlFeed, markdownCell } from "../../src/dashboards/control-feed.js";
 import type { FeedEvent, InterpretFeed } from "../../src/dashboards/feed.js";
 import type { Interpretation } from "../../src/dashboards/interpret.js";
 import { PASSPORTS, type Match } from "../../src/dashboards/passports.js";
+import { HOLD_STEP, storyOf } from "../../src/dashboards/story.js";
 import { rawInHumanText } from "./human-text.js";
 
 const T0 = Date.parse("2026-11-09T12:00:00.000Z");
@@ -308,6 +310,35 @@ describe("лента «Контроля» (К2.3б)", () => {
     t.at(T0 + 3_600_000);
     const md = t.c.markdown("ru").split("\n");
     for (const key of [10, 20]) expect(md.find((l) => l.startsWith(`| ${key} `)), String(key)).toContain("эмулятор клиента: авто");
+  });
+
+  it("Г5.2: рассказ о случае — у прогона любого вида, и только после срока; итог рассказ снимает", () => {
+    // Рассказ зрителю (Г5.2) идёт полем прогона, а не отдельной лентой: экран берёт его оттуда же, откуда итог
+    // контролёра. До срока его нет — итог ещё может прийти; после срока он появляется у прогона **без паспорта** тоже,
+    // иначе случай драйвера зритель не увидел бы.
+    const items = [rec(10, { stream: "scenario", ref: "run.unknown" }, T0), rec(11, { stream: "scenario", ref: HOLD_STEP }, T0 + 1)];
+    const s = setup();
+    s.add(items);
+    s.at(T0 + 1000);
+    expect(s.c.runs()[0]!.closed).toBe(false);
+    expect(s.c.runs()[0]!.story).toBeUndefined();
+    s.at(T0 + 10_000);
+    const v = s.c.runs()[0]!;
+    expect(v.closed).toBe(true);
+    expect(v.story?.case).toBe("reserve_hanging");
+    // Слова — те же, что отдаёт `storyOf` по этим же записям: лента их не переписывает.
+    expect(v.story).toEqual(storyOf(splitRuns(items)[0]!.items, { closed: true }));
+    // Прогон кончился — рассказа нет: ни одна строка «повисло» над завершённым прогоном не висит. Остановка берётся
+    // шагом остановки ядра (стадия «Итог»), а не рукописным событием: ровно блокер № 1 ревью подагента Г5.2.
+    const t = setup();
+    t.add([
+      rec(20, { stream: "scenario", ref: "run.unknown" }, T0),
+      rec(21, { stream: "scenario", ref: HOLD_STEP }, T0 + 1),
+      { ...rec(22, { stream: "scenario", ref: "upk.declined" }, T0 + 2), stage: "outcome" },
+    ]);
+    t.at(T0 + 10_000);
+    expect(t.c.runs()[0]!.closed).toBe(true);
+    expect(t.c.runs()[0]!.story).toBeUndefined();
   });
 
   it("слушатель получает прогоны при изменении, без повторов одного и того же", () => {

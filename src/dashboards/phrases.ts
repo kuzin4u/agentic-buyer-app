@@ -390,6 +390,46 @@ export const SCREEN = {
   "diag.failed": p("реестры диагностики не получены — коды без расшифровки", "diagnostic registries unavailable — codes without explanation"),
 } as const;
 
+/**
+ * Рассказ зрителю о случае прогона (Г5.2): заголовок случая, существенный момент и названные **отсутствия**.
+ *
+ * Ход событий здесь не живёт: он берётся словами самих шагов ленты (`storyOf` в `story.ts`) — иначе рассказ разошёлся
+ * бы с лентой. В словаре только то, чего на ленте нет и быть не может: «чего не случилось» шагом не бывает, а зрителю
+ * сказать это надо, потому что пустое место читается как «всё в порядке».
+ *
+ * Слова подобраны так, чтобы ни одно не утверждало больше измеренного: «итога нет» — это отсутствие итога, а не
+ * «не оплачено» (инвариант 6: «оплачено» и «не оплачено» бывают только по прочитанному у Платформы).
+ */
+export const STORY = {
+  // Заголовок говорит о том, что приложение **измерило** (оплата начата, итога нет), и только потом называет случай
+  // словом владельца. «Деньги удержаны» заголовок не утверждает: удержание держит Платформа, приложение его не читало
+  // (блокер № 3 ревью подагента 08.12; инвариант 6).
+  "reserve_hanging.title": p(
+    "Итога по начатой оплате нет — так со стороны агента выглядит повисший резерв",
+    "No outcome for a started payment — this is what a hanging reserve looks like from the agent's side",
+  ),
+  "reserve_hanging.moment": p(
+    "Существенный момент: оплата начата, итога по ней нет — и система не догадывается. Пока итог не прочитан у " +
+      "Платформы, агент не объявляет покупку ни оплаченной, ни неоплаченной, бюджет поручения сам не считает и отмену не " +
+      "посылает: догадка здесь была бы решением за Платформу.",
+    "The essential moment: the payment was started, there is no outcome for it — and the system does not guess. Until " +
+      "the outcome is read at the Platform, the agent calls the purchase neither paid nor unpaid, does not compute the " +
+      "mandate budget itself and sends no cancellation: guessing here would mean deciding for the Platform.",
+  ),
+  "reserve_hanging.no_outcome": p(
+    "итога операции у Платформы нет — ни «оплачено», ни «отклонено»: события нет, а не ответ отрицательный",
+    "there is no Platform operation outcome — neither paid nor declined: the event is absent, not negative",
+  ),
+  "reserve_hanging.no_budget_back": p(
+    "возврата или исчерпания поручения по ленте не видно — а остаток бюджета приложение само не считает",
+    "no refund and no mandate exhaustion are visible on the feed — and the app does not compute the budget left itself",
+  ),
+  "reserve_hanging.no_guess": p(
+    "и ничего не додумано: отмены агент не посылал — он ждёт итога от Платформы и показывает человеку то, что знает",
+    "and nothing was inferred: the agent sent no cancellation — it waits for the Platform outcome and shows the human what it knows",
+  ),
+} as const;
+
 /** Подписи экрана «Контроль» и выгрузки для акта ACC-1 (К2.3б). */
 export const CONTROL = {
   title: p("Контроль", "Control"),
@@ -452,6 +492,11 @@ export const CONTROL = {
   "export.title": p("Акт ACC-1 — прогоны сюжетов приёмки демо-стенда", "ACC-1 record — demo stand acceptance scenario runs"),
   "export.none": p("нет", "none"),
   "export.no_verdict": p("не поставлен", "not set"),
+  // Подписи блока рассказа (Г5.2): сами слова случая приходят готовыми парами в `story`, экран своих не придумывает — в
+  // словаре экрана только заголовки трёх частей.
+  "story.events": p("Ход событий", "Course of events"),
+  "story.moment": p("Существенный момент", "The essential moment"),
+  "story.absent": p("Чего не было", "What did not happen"),
   "status.connecting": p("подключение…", "connecting…"),
   "status.open": p("лента подключена", "feed connected"),
   "status.lost": p("связь с сервером стенда потеряна — переподключение…", "the stand server connection was lost — reconnecting…"),

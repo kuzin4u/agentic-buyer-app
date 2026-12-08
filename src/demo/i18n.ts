@@ -50,6 +50,8 @@ const ru = {
   "cli.started": "Демо-стенд запущен (только 127.0.0.1). Агент и Платформа настоящие, остальное — эмуляторы.",
   "cli.monitor": "монитор операций",
   "cli.interpret": "экран интерпретации",
+  // Экран «Контроль» печатается с Г5.2: на нём зритель читает рассказ о случае прогона, и без адреса он его не нашёл бы.
+  "cli.control": "экран «Контроль»",
   "cli.pult": "пульт",
   // {sec} — срок из `stand.params.order_hold_sec` (ревью П-1.3 № 5, П-8.1), не литерал.
   "cli.faults": "режим сбоев: вкл. (DEMO_FAULTS=1) — прогон тестов пульта, срок подтверждения {sec} с; для показа людям не включать",
@@ -340,6 +342,7 @@ const en: Record<MessageKey, string> = {
   "cli.started": "Demo stand is running (127.0.0.1 only). Agent and Platform are real, the rest are emulators.",
   "cli.monitor": "operations monitor",
   "cli.interpret": "interpretation screen",
+  "cli.control": "Control screen",
   "cli.pult": "console",
   "cli.faults": "fault mode: on (DEMO_FAULTS=1) — console test run, confirmation deadline {sec} s; do not use for live demos",
   "mode.faults": "fault mode: on",

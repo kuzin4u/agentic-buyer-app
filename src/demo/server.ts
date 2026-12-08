@@ -267,6 +267,20 @@ ${
 /** Запись в поток SSE — только в открытый: событие в окне между `r.end()` при закрытии сервера и закрытием сокета не
  *  пишется (иначе ERR_STREAM_WRITE_AFTER_END без обработчика роняет процесс; повторное ревью К1.4б № 1, П-1.3). Все ленты
  *  сервера пишут только через неё. Вернуть — записано ли. */
+/**
+ * Страницы для человека и подписи их адресов в выводе `npm run demo` (Г5.2).
+ *
+ * Перечень один на приложение: вывод строит строки отсюда, а тест отсюда же сверяет, что **каждая** страница сервером
+ * отдаётся и в выводе названа. До Г5.2 перечня не было, и экран «Контроль» — тот, на котором зритель читает рассказ о
+ * случае — в выводе не печатался вовсе: показ, которого не найти, показом не является.
+ */
+export const VIEWER_PAGES: readonly { readonly path: string; readonly label: "cli.pult" | "cli.monitor" | "cli.interpret" | "cli.control" }[] = [
+  { path: "/pult", label: "cli.pult" },
+  { path: "/", label: "cli.monitor" },
+  { path: "/dash/interpret", label: "cli.interpret" },
+  { path: "/dash/control", label: "cli.control" },
+];
+
 export function sseWrite(res: Pick<ServerResponse, "write" | "writableEnded" | "destroyed">, data: unknown): boolean {
   if (res.writableEnded || res.destroyed) return false;
   res.write(`data: ${JSON.stringify(data)}\n\n`);

@@ -4,7 +4,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Interpretation } from "../../src/dashboards/interpret.js";
-import { CONTROL, SCREEN } from "../../src/dashboards/phrases.js";
+import { CONTROL, PHRASES, SCREEN, STORY } from "../../src/dashboards/phrases.js";
+import { ABSENT_KEYS } from "../../src/dashboards/story.js";
 import { interpretPage } from "../../src/demo/dash.js";
 
 const SCRIPT = readFileSync(new URL("../../src/demo/public/dash/interpret.js", import.meta.url), "utf8");
@@ -304,6 +305,51 @@ describe("скрипт экрана «Контроль» (К2.3б)", () => {
       s.send([{ ...base, key: 60, fault: { outcome: "recorded" } }]);
       expect(s.box.children[0]!.text()).toContain(`${CONTROL["fault.title"][lang]} — ${CONTROL["fault.test.missing"][lang]}`);
       expect(s.box.children[0]!.text()).toContain(CONTROL["fault.outcome.recorded"][lang]);
+    });
+
+    it(`${lang}: Г5.2 — рассказ о случае: ход событий, существенный момент и отсутствия; у прогона любого вида; слова — с сервера, своих экран не придумывает`, () => {
+      const s = controlScreen(lang);
+      // Слова приходят готовыми парами ru/en — ровно так, как их собирает `storyOf`: экран берёт их у сервера.
+      // Фразы хода событий — **из словаря шагов** (`PHRASES.scenario`), а не выдуманные здесь: сервер отдаёт экрану
+      // ровно их (находка ревью подагента № 11).
+      const story = {
+        case: "reserve_hanging",
+        title: STORY["reserve_hanging.title"],
+        events: [PHRASES.scenario["order.placed"]!, PHRASES.scenario["payment.started"]!],
+        moment: STORY["reserve_hanging.moment"],
+        absent: ABSENT_KEYS.map((k) => STORY[k]),
+      };
+      const base = { name: "fault", startedAt: "2026-11-09T12:00:00.000Z", closed: true, early: { next: false, prev: false } };
+      s.send([
+        { ...base, key: 70, fault: { test: "Н-12", outcome: "marked" }, story }, // прогон драйвера
+        { ...base, key: 80, name: "unknown", story }, // прогон **без паспорта**: сервер рассказ ему отдаёт (лента «Контроля»)
+        { ...base, key: 85, name: "unknown" }, // прогон без паспорта и **без** случая — блока быть не должно
+        view(90, { closed: true, result: result("accepted", []), story }), // прогон по паспорту
+      ]);
+      // Карточки — по ключу прогона, а не по месту в списке: порядок здесь не проверяется, он проверен выше.
+      const cards = new Map([...s.box.children].map((c) => [c.dataset["key"], c]));
+      // Все три вида прогона: драйвер, **без паспорта** и по паспорту — блок у каждого (находка ревью подагента № 9).
+      for (const key of ["70", "80", "90"]) {
+        const card = cards.get(key)!;
+        const text = card.text();
+        expect(text, key).toContain(STORY["reserve_hanging.title"][lang]);
+        // Заголовки трёх частей — из словаря экрана, а не выдуманы здесь.
+        for (const head of ["story.events", "story.moment", "story.absent"] as const) expect(text, `${key} / ${head}`).toContain(CONTROL[head][lang]);
+        for (const e of story.events) expect(text, key).toContain(e[lang]);
+        expect(text, key).toContain(STORY["reserve_hanging.moment"][lang]);
+        for (const a of story.absent) expect(text, key).toContain(a[lang]);
+        // Существенный момент — отдельным выделенным узлом, а не пунктом перечня: его зритель и должен увидеть.
+        const moment = card.all().find((n) => n.className === "story-moment")!;
+        expect(moment.tag, key).toBe("p");
+        expect(moment.text(), key).toBe(STORY["reserve_hanging.moment"][lang]);
+        // Вид случая — в разметке, чтобы снимок экрана говорил, о каком случае речь.
+        expect(card.all().find((n) => n.className === "story")!.dataset["case"], key).toBe("reserve_hanging");
+      }
+      // Случая нет — блока нет вовсе: пустой рамки с заголовками зритель не видит.
+      const empty = cards.get("85")!;
+      expect(empty.all().some((n) => n.className === "story")).toBe(false);
+      expect(empty.text()).not.toContain(CONTROL["story.moment"][lang]);
+      expect(empty.text()).toContain(CONTROL["no.passport"][lang]);
     });
   }
 });

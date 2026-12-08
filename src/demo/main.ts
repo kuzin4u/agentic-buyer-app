@@ -7,6 +7,7 @@
 import { envFlag } from "./flags.js";
 import { langOf, t } from "./i18n.js";
 import { startDemo } from "./run.js";
+import { VIEWER_PAGES } from "./server.js";
 
 const lang = langOf(process.env.DEMO_LANG);
 const port = process.env.DEMO_PORT ? Number(process.env.DEMO_PORT) : undefined;
@@ -26,9 +27,9 @@ console.log(
     t(lang, "cli.started"),
     ...(faults ? [t(lang, "cli.faults").replace("{sec}", String(demo.stand.stand.params.order_hold_sec))] : []),
     ...(actions && !faults ? [t(lang, "cli.actions")] : []),
-    row("cli.pult", `${demo.monitor.url}/pult?lang=${lang}`),
-    row("cli.monitor", `${demo.monitor.url}/?lang=${lang}`),
-    row("cli.interpret", `${demo.monitor.url}/dash/interpret?lang=${lang}`),
+    // Страницы для человека — **перечнем одного места** (`VIEWER_PAGES`, Г5.2): новая страница печатается сама, а
+    // забытая краснеет тестом. До Г5.2 строки писались вручную, и экран «Контроль» в выводе не назывался вовсе.
+    ...VIEWER_PAGES.map((p) => row(p.label, `${demo.monitor.url}${p.path}?lang=${lang}`)),
     row("cli.agent", agentCode),
     row("cli.pao", urls.pao),
     // Страница витрин для человека (З12, ревью П-8.0 № 7), а не базовый адрес сервера витрин.
