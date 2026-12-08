@@ -3,7 +3,7 @@
 // строки оператора У-01…У-04 в акте и в ответе экрана «Отчёт». Отдельный файл — чтобы не пересекаться с `tests/pult/acc1.test.ts`,
 // где ожидания числа записей правит окно А (кирпич К3.1).
 import { describe, expect, it } from "vitest";
-import { OPERATOR_BY_TEST_LABEL, acc1Csv, acc1CsvCell, acc1Markdown, acc1MdCell, acc1Rows } from "../../src/pult/acc1.js";
+import { ARMED_NOT_APPLICABLE, OPERATOR_BY_TEST_LABEL, acc1Csv, acc1CsvCell, acc1Markdown, acc1MdCell, acc1Rows } from "../../src/pult/acc1.js";
 import { reportResponse, routeReport } from "../../src/demo/pult-report.js";
 import { createActProvenance, pultAct } from "../../src/demo/pult-act.js";
 import type { PultActions } from "../../src/pult/actions.js";
@@ -18,7 +18,6 @@ const p = (ru: string, en: string) => ({ ru, en });
  *  оговорок об одной половине метки не нужно (замечание владельца 17.11 по К3.0а № 5). */
 const MARK_SRC = OPERATOR_BY_TEST_LABEL.ru;
 const MARK = acc1MdCell(MARK_SRC);
-const MARK_CSV = acc1CsvCell(MARK_SRC);
 const row = (test: TestRow["test"], o: Partial<TestRow> = {}): TestRow => ({
   test,
   kind: "toward",
@@ -64,7 +63,10 @@ describe("провенанс нажатия в акте ACC-1 (П26)", () => {
     const md = acc1Markdown(t, "ru", [], { operatorByTest: true });
     expect(md).toContain(MARK);
     expect(acc1Markdown(t, "en", [], { operatorByTest: true })).toContain("the operator's role was played by a test");
-    expect(acc1Csv(t, "ru", [], { operatorByTest: true })).toContain(MARK_CSV);
+    // Ячейка CSV — обе пометки целиком: провенанс **нажатия** (эта строка) и провенанс **взвода** (П26, кирпич Г5.1б),
+    // который стоит у каждой строки. Ожидание собрано из источников, а не написано руками: иначе правка любого из двух
+    // словарей разошлась бы с тестом молча.
+    expect(acc1Csv(t, "ru", [], { operatorByTest: true })).toContain(acc1CsvCell(`${MARK_SRC}; ${ARMED_NOT_APPLICABLE.ru}`));
     // Акт без признака пометку не несёт — иначе ручная приёмка выглядела бы автоматическим прогоном.
     expect(acc1Markdown(t, "ru", [], {})).not.toContain(MARK);
   });

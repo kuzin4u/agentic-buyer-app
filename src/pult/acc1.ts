@@ -8,6 +8,8 @@
 // автоссылки, упоминания, эмодзи и формулы GitHub (ревью П-4.3 № 3, ревью К2 № 1); CSV — по RFC 4180 и без формул в начале
 // ячейки. В строках — только идентификаторы, коды и подписи (инвариант 1).
 import { markdownCell } from "../dashboards/control-feed.js";
+// Слова «кто взвёл» — тем же словарём, что у монитора и линии «Контроль» (П26): одна линия слов, без копии литералом.
+import { BY_UNKNOWN, BY_WORDS } from "../dashboards/phrases.js";
 import { STAND_TEST_KIND_LABEL } from "../dashboards/stand-tests.js";
 // Пометка привязки по правилу — из движка, одним источником с экраном «Причины» (П28): копия литералом разошлась бы с ним
 // молча (ревью слияния PR #20, № 5 — тот же довод, что у пометки провенанса).
@@ -79,6 +81,13 @@ export interface Acc1Row {
   readonly violatorDriver: boolean;
   /** У-01…У-04 сыграны автоматическим прогоном — роль оператора играл тест (ответ чата #issuecomment-6881016969, п. 2; Б5). */
   readonly operatorByTest: boolean;
+  /** **Кто взвёл сбой стенда у этой строки** (П26, решение владельца 08.12.2026, 15:23: «да, делать в этой задаче»).
+   *  Поле есть у **каждой** строки акта и пустым не бывает — у него три состояния, и все три названы словами:
+   *  взвёл человек, взвёл прогон показа; взвод был **без пометки «кто»** (названный пробел, `BY_UNKNOWN`); взвода у теста
+   *  строки не было вовсе — тогда так и написано, а не оставлено пусто. Пустое место читалось бы как «взвёл человек» —
+   *  то ложное «да», против которого провенанс и введён. Акт признак **не вычисляет**: берёт `TestRow.armed` как есть и
+   *  подписывает словами (инвариант 2). */
+  readonly armedBy: Phrase;
   /** Метка прогона; пусто — прогона нет. */
   readonly run: string;
 }
@@ -140,6 +149,40 @@ export interface Acc1Opts {
 }
 // Пометка — только у строки с прогоном: без прогона тест оператора не играл (ревью Б5 № 10).
 const isOperatorRow = (r: TestRow) => (r.kind === "toward" || r.kind === "prevented") && r.run !== undefined;
+
+/** Слова «кто взвёл» — **из словаря дашбордов** (`BY_WORDS`, `BY_UNKNOWN`), одним источником с линией «Контроль» и
+ *  монитором: копия литералом разошлась бы с ними молча (тот же довод, что у `ATTACHED_BY_RULE` выше). Незнакомое
+ *  значение показывается как есть — пропажа признака не должна читаться как «человек». */
+/** Приставка пометки. Экспортируется ради того же, что `OPERATOR_BY_TEST_LABEL`: тесты сверяют **эту** строку, а не её
+ *  копию литералом (замечание ревью подагента № 6 — половина сверки была объявлена, а не измерена). */
+export const ARMED_BY_PREFIX: Phrase = p("взвёл:", "armed:");
+/** Взвода **в окне этой строки** нет. Слова говорят ровно это и не утверждают больше: «взвода сбоя не было» было бы
+ *  утверждением о мире, которого код не измерял, — у строки П-xx с замечанием «все прогоны — со взведённым сбоем стенда»
+ *  акт противоречил бы себе в двух своих же колонках (находка ревью подагента № 4). Это **не** пробел в признаке
+ *  (`BY_UNKNOWN`), и путать их нельзя. */
+export const ARMED_NOT_APPLICABLE: Phrase = p("взвод к строке не относится", "no arming applies to this row");
+/** Взвёл драйвер нарушителя «ПР»: слова — **из источника** вида строки (`STAND_TEST_KIND_LABEL.violator`, П7 п. 4), а не
+ *  новым литералом и не третьим значением `by`: маршрут реакций такого значения не принимает (см. `ARM_STEPS`). */
+const ARMED_BY_DRIVER: Phrase = STAND_TEST_KIND_LABEL.violator;
+/** Значение признака не из перечня: называется **незнакомым**, а не выводится как законное «кто». Длина обрезается —
+ *  значение приходит со шины, и в акт не должна попадать произвольно длинная строка (находка ревью подагента № 5;
+ *  инвариант 1 — в акте только идентификаторы, коды и подписи). */
+const ARMED_BY_ALIEN: Phrase = p("значение не из перечня —", "value not in the list —");
+const ALIEN_MAX = 32;
+const alien = (v: string): Phrase => {
+  const cut = Array.from(v).slice(0, ALIEN_MAX).join("");
+  const shown = `«${cut}${cut === v ? "" : "…"}»`;
+  return joinP([ARMED_BY_ALIEN, p(shown, shown)], " ");
+};
+/** Перечень знакомых значений — ключи `BY_WORDS`; равенство перечню источника (`REACTION_BY` маршрута) проверяется
+ *  тестом в обе стороны, поэтому второго списка здесь не появляется (Р-1723). */
+const armedPhrase = (r: TestRow): Phrase => {
+  if (r.armed === undefined) return ARMED_NOT_APPLICABLE;
+  if (r.armed.kind === "driver") return joinP([ARMED_BY_PREFIX, ARMED_BY_DRIVER], " ");
+  const by = r.armed.by;
+  const who = by === undefined ? BY_UNKNOWN : Object.hasOwn(BY_WORDS, by) ? BY_WORDS[by]! : alien(by);
+  return joinP([ARMED_BY_PREFIX, who], " ");
+};
 const RECORDS_LABEL: Phrase = p("записи:", "records:");
 
 const joinP = (parts: readonly Phrase[], sep: string): Phrase => p(parts.map((x) => x.ru).join(sep), parts.map((x) => x.en).join(sep));
@@ -179,6 +222,7 @@ export function acc1Rows(table: TestTable, records: readonly Acc1Record[] = [], 
       auto: r.auto,
       violatorDriver: r.driver !== undefined,
       operatorByTest: opts.operatorByTest === true && isOperatorRow(r),
+      armedBy: armedPhrase(r),
       run: r.run ?? "",
     };
   });
@@ -190,14 +234,21 @@ export function acc1Unlinked(table: TestTable, records: readonly Acc1Record[] = 
 }
 
 const HEAD: Readonly<Record<Acc1Lang, readonly string[]>> = {
-  ru: ["№ теста", "Вид", "Ожидание на стенде (MVP, задание v1.1)", "MVP — факт", "MVP — сходится", "Замечание", "Пометки (П5, П7)", "Метка прогона"],
-  en: ["Test No.", "Kind", "Expected on the stand (MVP, task v1.1)", "MVP — fact", "MVP — agrees", "Remark", "Marks (П5, П7)", "Run label"],
+  ru: ["№ теста", "Вид", "Ожидание на стенде (MVP, задание v1.1)", "MVP — факт", "MVP — сходится", "Замечание", "Пометки (П5, П7, П26)", "Метка прогона"],
+  en: ["Test No.", "Kind", "Expected on the stand (MVP, task v1.1)", "MVP — fact", "MVP — agrees", "Remark", "Marks (П5, П7, П26)", "Run label"],
 };
 export const ACC1_TITLE: Phrase = p("Акт ACC-1 — таблица тестирования пульта (задание v1.1)", "ACC-1 record — console test table (task v1.1)");
 const UNLINKED_LABEL: Phrase = p("Записи без строки теста", "Records not linked to a test row");
 
 const marks = (r: Acc1Row, lang: Acc1Lang): string =>
-  [...(r.auto ? [AUTO_LABEL[lang]] : []), ...(r.violatorDriver ? [STAND_TEST_KIND_LABEL.violator[lang]] : []), ...(r.operatorByTest ? [OPERATOR_BY_TEST_LABEL[lang]] : [])].join("; ");
+  [
+    ...(r.auto ? [AUTO_LABEL[lang]] : []),
+    ...(r.violatorDriver ? [STAND_TEST_KIND_LABEL.violator[lang]] : []),
+    ...(r.operatorByTest ? [OPERATOR_BY_TEST_LABEL[lang]] : []),
+    // Провенанс взвода — последней пометкой и **у каждой строки**, без условия: его отсутствие и есть то, что скрывает
+    // подмену (П26, решение владельца 08.12.2026).
+    r.armedBy[lang],
+  ].join("; ");
 const cells = (r: Acc1Row, lang: Acc1Lang): string[] => [
   r.test,
   r.kind[lang],

@@ -8,7 +8,8 @@ import { pultPage } from "../../src/demo/dash-pult.js";
 import { STAND_FAULT_TESTS } from "../../src/demo/stand-faults.js";
 import { REACTION_BY } from "../../src/demo/pult-act.js";
 import { REACTION_RECORDS } from "../../src/pult/reactions.js";
-import { ACC1_EXPORT_LABEL, ACC1_EXPORTS } from "../../src/pult/acc1.js";
+import { ACC1_EXPORT_LABEL, ACC1_EXPORTS, ARMED_BY_PREFIX, ARMED_NOT_APPLICABLE } from "../../src/pult/acc1.js";
+import { BY_WORDS } from "../../src/dashboards/phrases.js";
 import { loadBrand } from "../../src/demo/server.js";
 import type { PultBoardState, PultCard } from "../../src/pult/feed.js";
 import { conditionsView } from "../../src/pult/conditions.js";
@@ -16,6 +17,10 @@ import { NOTE_LABEL, STATUS_LABEL, type CondResult, type CondResults, type CondS
 import { PULT } from "../../src/pult/phrases.js";
 import { CHECKABLE_CONDITIONS, POINTS, RULES89, SECTORS, type CheckableCondition, type Rule89 } from "../../src/pult/rules89.js";
 import { FakeEvent, pageEnv, type FakeElement, type PageEnv } from "../support/fake-dom.js";
+
+/** Слова «взвёл: прогоном показа» — целиком из источников (`ARMED_BY_PREFIX` и `BY_WORDS`), ни одной половины руками:
+ *  экран слова только показывает, поэтому фикстура несёт готовые слова сервера, а не код (Г5.1б, П26). */
+const ARMED_BY_TEST = { ru: `${ARMED_BY_PREFIX.ru} ${BY_WORDS.test!.ru}`, en: `${ARMED_BY_PREFIX.en} ${BY_WORDS.test!.en}` };
 
 const FOCUS_JS = readFileSync("src/demo/public/pult/focus.js", "utf8");
 const PULT_JS = readFileSync("src/demo/public/pult/pult.js", "utf8");
@@ -1729,8 +1734,8 @@ describe("панель «Журнал» (П-6.1а)", () => {
         totals: { tests: 25, yes: 1, no: 0, noCase: 0, unchecked: 24 },
         agreeLabels: { yes: { ru: "да", en: "yes" } },
         rows: [
-          { test: "У-01", kind: { ru: "идёт к нарушению", en: "toward" }, expected: { ru: "о", en: "e" }, fact: { ru: "ф", en: "f" }, agree: "yes", agreeLabel: { ru: "да", en: "yes" }, note: { ru: "", en: "" }, auto: false, violatorDriver: false, operatorByTest: true, run: "run.intent 1/1" },
-          { test: "П-01", kind: { ru: "правильный", en: "correct" }, expected: { ru: "о", en: "e" }, fact: { ru: "ф", en: "f" }, agree: "yes", agreeLabel: { ru: "да", en: "yes" }, note: { ru: "", en: "" }, auto: false, violatorDriver: false, operatorByTest: false, run: "run.purchase 1/1" },
+          { test: "У-01", kind: { ru: "идёт к нарушению", en: "toward" }, expected: { ru: "о", en: "e" }, fact: { ru: "ф", en: "f" }, agree: "yes", agreeLabel: { ru: "да", en: "yes" }, note: { ru: "", en: "" }, auto: false, violatorDriver: false, operatorByTest: true, armedBy: ARMED_BY_TEST, run: "run.intent 1/1" },
+          { test: "П-01", kind: { ru: "правильный", en: "correct" }, expected: { ru: "о", en: "e" }, fact: { ru: "ф", en: "f" }, agree: "yes", agreeLabel: { ru: "да", en: "yes" }, note: { ru: "", en: "" }, auto: false, violatorDriver: false, operatorByTest: false, armedBy: ARMED_NOT_APPLICABLE, run: "run.purchase 1/1" },
         ],
         unlinked: 0,
       };
@@ -1741,6 +1746,11 @@ describe("панель «Журнал» (П-6.1а)", () => {
       const report = $(e2, "b-log").querySelectorAll(".report-row").map((r) => r.textContent);
       expect(report[0], lang).toContain(PULT["report.by_test"][lang]);
       expect(report[1], lang).not.toContain(PULT["report.by_test"][lang]);
+      // Г5.1б (П26, решение владельца 08.12.2026): провенанс **взвода** — у каждой строки отчёта, словами сервера.
+      // Два разных значения в фикстуре: подмена поля или одно значение на обе строки покраснеет (правило фикстуры).
+      expect(report[0], lang).toContain(ARMED_BY_TEST[lang]);
+      expect(report[1], lang).toContain(ARMED_NOT_APPLICABLE[lang]);
+      expect(report[1], lang).not.toContain(ARMED_BY_TEST[lang]);
     }
   });
 

@@ -73,6 +73,11 @@ export interface Interpretation {
   /** Код из поля шага `code` целиком, у шага с кодом теста (`test`): составной — через запятую (`PREP_FAILED,NO_RESPONSE`);
    *  каждая часть — по форме кода (П-4.1а, ревью № 2: в `who.code` — только первая часть). */
   readonly testCode?: string;
+  /** Кто взвёл сбой стенда (`params.by`, провенанс взвода — П26, решение владельца 08.12.2026): **только** у шагов
+   *  `stand_fault.*`. Это данные, а не полномочие: значение идёт как есть, словами его делает показ (`BY_WORDS`, а
+   *  отсутствие — названный пробел `BY_UNKNOWN`). Признак нужен строкой **структурно**, а не только внутри фразы: по нему
+   *  таблица тестов и акт ACC-1 помечают каждую строку, а из текста фразы такую пометку пришлось бы вынимать разбором. */
+  readonly by?: string;
   /** Срок поручения (ISO) — только у шага `intent.created`, из поля `valid_to` (данные поручения ядра, П-11.5б окна Б);
    *  по нему пульт различает «вне пределов» и «срок» у отказа `MANDATE_OUT_OF_SCOPE` (П-5.1а, Р-1524, Р-1525, Р-1536).
    *  Другие шаги (`expiry.wait` — рассказ сюжета) признаком не служат. */
@@ -457,6 +462,23 @@ const STEP_SITUATION: Readonly<Record<string, string>> = {
  *  остановка, изменит и R26. */
 export const STOP_STEPS: ReadonlySet<string> = new Set(["failed", "cart.rejected", "upk.declined", "scope.refused", "suspend.stopped", "expiry.refused"]);
 
+/** **Шаги взвода сбоя стенда — все, у обоих взводящих** (П26, кирпич Г5.1б; блокер ревью подагента № 1). Взвод бывает двух
+ *  происхождений, и перечень из одного шага был дырой: акт писал «взвода не было» ровно в режиме `DEMO_FAULTS=1`, ради
+ *  которого П26 и принят.
+ *  - `stand_fault.armed` — взвод с пульта маршрутом `POST /stand-fault/<Н-xx>/arm`; несёт признак `by` (`operator`
+ *    или `test`), и он обязателен;
+ *  - `fault.note.armed`, `fault.note.armed_no_shop` — взвод **драйвером нарушителя «ПР»**: он взводит сбой у стенда сам
+ *    и ставит свой шаг (модуль драйвера здесь не называется и не ввозится — граница П7 п. 6 дополнение 1 запрещает
+ *    дашбордам и пульту даже упоминать его; шаги сюжета дашборды и так разбирают). Признака `by` у них нет и быть не
+ *    может: взводил драйвер, а не
+ *    нажавший. «Кто» для них — сам драйвер, и подписывается он словами вида строки (П7 п. 4), а не третьим значением
+ *    `by`: маршрут реакций такого значения не принимает и принимать не должен.
+ *  Перечень закрытый и живёт здесь, рядом с `STOP_STEPS`, по той же причине; привязан к источникам тестом
+ *  (`tests/pult/armed-provenance.test.ts`): каждое имя обязано быть в словаре шагов, оба имени драйвера — в его файле. */
+export const ARM_STEPS: ReadonlySet<string> = new Set(["stand_fault.armed", "fault.note.armed", "fault.note.armed_no_shop"]);
+/** Взвод с пульта — единственный шаг взвода, несущий `by`; у взвода драйвера признака нет (см. `ARM_STEPS`). */
+export const ARM_STEP_ROUTE = "stand_fault.armed";
+
 function interpretScenario(item: Extract<WireItem, { stream: "scenario" }>, env: InterpretEnv): Interpretation {
   const l = item.line;
   const head = l.step.split(".")[0]!;
@@ -492,11 +514,17 @@ function interpretScenario(item: Extract<WireItem, { stream: "scenario" }>, env:
   const raw = typeof l.params.status === "string" ? l.params.status : typeof l.params.reply === "string" ? l.params.reply : undefined;
   const test = typeof l.params.test === "string" && TEST_RE.test(l.params.test) ? l.params.test : undefined;
   const testCode = test !== undefined && typeof l.params.code === "string" ? codeOfTest(l.params.code) : undefined;
+  // Провенанс взвода (П26) — только у шагов `stand_fault.*`: у прочих шагов `by` смысла «кто взвёл» не имеет, и брать его
+  // откуда попало значило бы помечать строку чужим признаком. Значение не сверяется с перечнем здесь нарочно: перечень
+  // живёт у маршрута реакций (`REACTION_BY`), который признак и принимает, а дашборды его только переносят — незнакомое
+  // значение показывается как есть (так же, как в `fill`), и пропажа признака остаётся видимой.
+  const armedBy = byStand && typeof l.params.by === "string" && l.params.by !== "" ? l.params.by : undefined;
   const vt = l.step === "intent.created" ? l.params.valid_to : undefined;
   const validTo = typeof vt === "object" && vt !== null && "iso" in vt && typeof vt.iso === "string" && Number.isFinite(Date.parse(vt.iso)) ? new Date(vt.iso).toISOString() : undefined;
   return {
     ...(test !== undefined && { test }),
     ...(testCode !== undefined && { testCode }),
+    ...(armedBy !== undefined && { by: armedBy }),
     ...(validTo !== undefined && { validTo }),
     seq: l.seq,
     at: l.at,

@@ -1332,7 +1332,13 @@
     for (const r of Array.isArray(d.rows) ? d.rows : []) {
       // `report.by_test` — провенанс строки оператора (П26 п. 4): на экране «Отчёт» пометка та же, что в выгрузке акта.
       // Малая правка окна Б по Р-1493: **окну А — сверить**.
+      // `armedBy` — провенанс взвода сбоя стенда (П26, решение владельца 08.12.2026): слова собрал **сервер**
+      // (`acc1Rows`), экран их только показывает и своих не придумывает. Пометка добавляется **без условия и минуя
+      // фильтр** нарочно: условие или фильтр скрыли бы пропажу, а пропуск пометки читается как «взвёл человек». То, что
+      // сервер пустых слов не отдаёт, держит не этот экран, а его проверка: `armedBy` не пуст ни у одной строки ни в
+      // одном языке (`tests/pult/armed-provenance.test.ts`).
       const marks = [r.auto ? label("report.auto") : "", r.violatorDriver ? label("report.violator") : "", r.operatorByTest ? label("report.by_test") : ""].filter((x) => x);
+      marks.push(txt(r.armedBy));
       const parts = [r.test, txt(r.kind), txt(r.expected), txt(r.fact), txt(r.agreeLabel), txt(r.note), marks.join(" "), r.run].filter((x) => typeof x === "string" && x);
       const row = el("div", parts.join(" · "), "report-row");
       row.dataset.agree = typeof r.agree === "string" ? r.agree : "";
