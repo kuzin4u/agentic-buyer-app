@@ -50,8 +50,9 @@ export interface RunView {
   readonly fault?: FaultRun;
   /** Прогон при эмуляторе клиента «Авто» (П5 п. 3, Р-1507): пометка в акте ACC-1; на экране — П-11.5 (Р-1512). */
   readonly clientAuto?: true;
-  /** Случай для показа зрителю (Г5.2): ход событий словами ленты и существенный момент. Появляется только по
-   *  измерению ленты и только когда срок прогона вышел — до срока итог ещё может прийти. */
+  /** Случай для показа зрителю (Г5.2): ход событий словами ленты и существенный момент. Появляется по **слову ядра** об
+   *  остановке с неподтверждённым итогом (`storyOf`); срок прогона в условие не входит — пока ядро не сказало, случая
+   *  нет, а сказало — срок вышел у него (находка № 9 пятого ревью: комментарий описывал снятое условие). */
   readonly story?: Story;
 }
 
@@ -106,7 +107,7 @@ export function createControlFeed(feed: InterpretFeed, o: ControlFeedOptions): C
       const v = verdicts.get(r.startSeq);
       const fault = faultOf(r);
       const closed = now.getTime() >= deadline;
-      const story = storyOf(r.items, { closed });
+      const story = storyOf(r.items);
       return {
         ...(story && { story }),
         ...(fault && { fault }),

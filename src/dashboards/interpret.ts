@@ -78,6 +78,11 @@ export interface Interpretation {
    *  отсутствие — названный пробел `BY_UNKNOWN`). Признак нужен строкой **структурно**, а не только внутри фразы: по нему
    *  таблица тестов и акт ACC-1 помечают каждую строку, а из текста фразы такую пометку пришлось бы вынимать разбором. */
   readonly by?: string;
+  /** **Состояние покупки, записанное ядром** — поле `detail` записи `purchase.stage` без уточнения: `STOPPED` и у формы
+   *  `STOPPED:уточнение` (Р40 п. 6 ядра), `SETTLING`, `ORDERED` и прочие состояния конвейера. Признак нужен
+   *  структурно: по нему опознаётся остановка покупки (а не переход) и отличается остановка **после прочитанного
+   *  одобрения** операции — там итог частью прочитан, и это другой случай (`story.ts`). */
+  readonly purchaseState?: string;
   /** Срок поручения (ISO) — только у шага `intent.created`, из поля `valid_to` (данные поручения ядра, П-11.5б окна Б);
    *  по нему пульт различает «вне пределов» и «срок» у отказа `MANDATE_OUT_OF_SCOPE` (П-5.1а, Р-1524, Р-1525, Р-1536).
    *  Другие шаги (`expiry.wait` — рассказ сюжета) признаком не служат. */
@@ -564,6 +569,9 @@ const CONSOLE_STAGE: Readonly<Record<string, Stage>> = {
   "mandate.revoked": "revoke",
   "agent.refused": "mandate",
   "purchase.unfinished": "outcome",
+  // Ядро остановило покупку после отправки пакета и итога не знает (`Г5.2в`): раздел ленты — «Итог», потому что речь
+  // именно об итоге, которого нет.
+  "payment.unconfirmed": "outcome",
 };
 
 /** Стадия конвейера покупки ядра агента (`purchase.stage`, поле detail) → стадия экрана. */
@@ -582,7 +590,7 @@ const PURCHASE_STAGE: Readonly<Record<string, Stage>> = {
 };
 
 /** Записи журнала, которые — шаг сделки (остальные — служебные). */
-const CONSOLE_KEY = new Set(["offer.flagged", "offer.excluded", "agent.refused", "purchase.unfinished", "mandate.revoked"]);
+const CONSOLE_KEY = new Set(["offer.flagged", "offer.excluded", "agent.refused", "purchase.unfinished", "mandate.revoked", "payment.unconfirmed"]);
 
 function interpretConsole(item: Extract<WireItem, { stream: "console" }>, env: InterpretEnv): Interpretation {
   const l = item.line;
@@ -601,7 +609,10 @@ function interpretConsole(item: Extract<WireItem, { stream: "console" }>, env: I
     if (p === undefined) phrase = fill(PHRASES.agentReason, { code });
     else if (l.kind === "purchase.stage") phrase = fill(PHRASES.agentStopped, { code });
   }
-  const stage = l.kind === "purchase.stage" ? own(PURCHASE_STAGE, l.detail ?? "") ?? "service" : own(CONSOLE_STAGE, l.kind) ?? "service";
+  // Состояние покупки — до уточнения: ядро пишет остановку и формой `STOPPED:уточнение` (Р40 п. 6), и раздел ленты у
+  // неё тот же. Без этого разбора остановленная покупка уезжала в служебный раздел (находка № 4 четвёртого ревью).
+  const purchaseState = l.kind === "purchase.stage" && typeof l.detail === "string" ? l.detail.split(":")[0]! : undefined;
+  const stage = l.kind === "purchase.stage" ? own(PURCHASE_STAGE, purchaseState ?? "") ?? "service" : own(CONSOLE_STAGE, l.kind) ?? "service";
   return {
     seq: l.seq,
     at: l.at,
@@ -616,6 +627,7 @@ function interpretConsole(item: Extract<WireItem, { stream: "console" }>, env: I
     ...(who && { who }),
     ...(situation !== undefined && { situation }),
     ...(l.kind === "pao.call" && typeof l.method === "string" && PAO_METHOD_RE.test(l.method) && { method: l.method }),
+    ...(purchaseState !== undefined && { purchaseState }),
   };
 }
 

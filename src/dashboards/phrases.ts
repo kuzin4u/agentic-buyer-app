@@ -180,6 +180,15 @@ const console_: Readonly<Record<string, Phrase>> = {
   "mandate.revoked": p("Агент узнал об отзыве поручения", "The agent learned the mandate was revoked"),
   "agent.refused": p("Агент сам отказался действовать: {code}", "The agent refused to act on its own: {code}"),
   "purchase.unfinished": p("Покупка не завершена: {code}", "Purchase not completed: {code}"),
+  // Г5.2в: пакет оплаты ушёл **или мог уйти** (ядро говорит именно так), покупка остановлена, итога ядро не знает.
+  // Слова не утверждают ни оплаты, ни её отсутствия — приложение итога у Платформы не читало (инвариант 6).
+  // Код здесь — **причина остановки**, а не итог: ядро пишет в эту запись исходную причину (`reason`), а итоговый код
+  // подставляет в запись стадии. Прежние слова «итог ядру неизвестен: MANDATE_REVOKED» выдавали причину за итог
+  // (находка № 12 шестого ревью).
+  "payment.unconfirmed": p(
+    "Оплата начата, подтверждения итога у ядра нет; остановка по причине: {code}",
+    "Payment started, the core has no confirmed outcome; stopped because of: {code}",
+  ),
 };
 
 /** Коды и статусы словами для текста человека (З2, Р-1361, Р-1364): в подстановках `{code}`, `{codes}`, `{reply}`, `{status}`
@@ -404,21 +413,29 @@ export const STORY = {
   // Заголовок говорит о том, что приложение **измерило** (оплата начата, итога нет), и только потом называет случай
   // словом владельца. «Деньги удержаны» заголовок не утверждает: удержание держит Платформа, приложение его не читало
   // (блокер № 3 ревью подагента 08.12; инвариант 6).
+  // **Время в словах — момент остановки, а не «сейчас».** Ядро читает операцию у Платформы и после остановки покупки
+  // (слушатель ленты у него общий), поэтому прочитанный итог может лечь в ленту позже слова остановки. Слова в
+  // настоящем времени («итог ядру неизвестен») утверждали бы тогда о знании ядра то, чего приложение по ленте не
+  // проверяло, — блокер № 1 седьмого ревью. Рассказ говорит про момент, на котором ядро остановилось; прочитанную
+  // ядром строку зритель видит в ходе событий там, где её можно отнести к прогону (`READ_RECORD` и `runIdsOf` в
+  // `story.ts`). Обещать её словами нельзя: в случае «повисший резерв» поздняя запись чтения прогону не приписывается,
+  // и обещание было бы невыполнимым (блокер № 1 девятого ревью).
   "reserve_hanging.title": p(
-    "Итога по начатой оплате нет — так со стороны агента выглядит повисший резерв",
-    "No outcome for a started payment — this is what a hanging reserve looks like from the agent's side",
+    "На остановке покупки итог оплаты подтверждён не был — деньги могли уйти, и ядро этого не знало",
+    "At the moment the purchase stopped the payment outcome was not confirmed — the money may have gone, and the core did not know",
   ),
   "reserve_hanging.moment": p(
-    "Существенный момент: оплата начата, итога по ней нет — и система не догадывается. Пока итог не прочитан у " +
-      "Платформы, агент не объявляет покупку ни оплаченной, ни неоплаченной, бюджет поручения сам не считает и отмену не " +
-      "посылает: догадка здесь была бы решением за Платформу.",
-    "The essential moment: the payment was started, there is no outcome for it — and the system does not guess. Until " +
-      "the outcome is read at the Platform, the agent calls the purchase neither paid nor unpaid, does not compute the " +
-      "mandate budget itself and sends no cancellation: guessing here would mean deciding for the Platform.",
+    "Существенный момент: оплата начата, а на остановке итог по ней подтверждён не был — и система не догадывается. " +
+      "Пока итог не прочитан у Платформы, агент не объявляет покупку ни оплаченной, ни неоплаченной, бюджет поручения " +
+      "сам не считает и отмену не посылает: догадка здесь была бы решением за Платформу.",
+    "The essential moment: the payment was started, and when the purchase stopped its outcome was not confirmed — and " +
+      "the system does not guess. Until the outcome is read at the Platform, the agent calls the purchase neither paid " +
+      "nor unpaid, does not compute the mandate budget itself and sends no cancellation: guessing here would mean " +
+      "deciding for the Platform.",
   ),
   "reserve_hanging.no_outcome": p(
-    "итога операции у Платформы нет — ни «оплачено», ни «отклонено»: события нет, а не ответ отрицательный",
-    "there is no Platform operation outcome — neither paid nor declined: the event is absent, not negative",
+    "на остановке итог оплаты ядру известен не был — ни «оплачено», ни «отклонено»: итога нет, а не ответ отрицательный",
+    "at the stop the payment outcome was not known to the core — neither paid nor declined: there is no outcome, not a negative one",
   ),
   "reserve_hanging.no_budget_back": p(
     "возврата или исчерпания поручения по ленте не видно — а остаток бюджета приложение само не считает",
@@ -427,6 +444,42 @@ export const STORY = {
   "reserve_hanging.no_guess": p(
     "и ничего не додумано: отмены агент не посылал — он ждёт итога от Платформы и показывает человеку то, что знает",
     "and nothing was inferred: the agent sent no cancellation — it waits for the Platform outcome and shows the human what it knows",
+  ),
+
+  // Второй случай (`Г5.2в`, блокер № 2 пятого ревью). Отличие от первого — **измеренное**: ядро записало состояние
+  // `SETTLING` по этой покупке до остановки, то есть операцию у Платформы оно **прочитало**.
+  //
+  // Чего эти слова не говорят, и почему. «Деньги зарезервированы» стояло здесь ровно один заход: ядро переходит к
+  // расчёту при любом из прочитанных `AUTHORIZED`, `SETTLED`, `REFUNDED` (`purchase.ts` — `#judge`), а это три разных
+  // состояния денег: удержаны, списаны, возвращены. Приложение же состояния денег не читало вовсе (инвариант 6), и
+  // называть одно из трёх было бы догадкой — блокер № 2 шестого ревью. Поэтому говорится то, что измерено: ядро
+  // прочитало операцию и остановило покупку, а итога оплаты не подтвердило. **Что именно** прочитано, зритель видит
+  // строкой ленты и в мониторе — рассказ её не пересказывает своими словами.
+  "settlement_unknown.title": p(
+    "Ядро прочитало операцию у Платформы и остановило покупку: итог оплаты на остановке всё равно не был подтверждён",
+    "The core read the operation at the Platform and stopped the purchase: at the stop the payment outcome was still not confirmed",
+  ),
+  "settlement_unknown.moment": p(
+    "Существенный момент: ответ Платформы по операции ядро получило — и итога всё равно не объявило. Что именно " +
+      "прочитано, видно строкой в ходе событий; а подтверждения итога оплаты на остановке у ядра не было, и оно не " +
+      "достраивает его из прочитанного. Поэтому ни «оплачено», ни «отклонено» зритель здесь не увидит: агент " +
+      "показывает человеку то, что знает, и ждёт итога от Платформы.",
+    "The essential moment: the core did get the Platform's answer about the operation — and still declared no outcome. " +
+      "What exactly was read is visible as a line in the events; but at the stop the core had no confirmation of the " +
+      "payment outcome, and it does not complete one out of what it read. So neither “paid” nor “declined” appears " +
+      "here: the agent shows the human what it knows and waits for the outcome from the Platform.",
+  ),
+  "settlement_unknown.no_outcome": p(
+    "подтверждённого итога оплаты на остановке не было — ни «оплачено», ни «отклонено», хотя ответ по операции ядро читало",
+    "at the stop there was no confirmed payment outcome — neither paid nor declined, although the core did read an answer about the operation",
+  ),
+  "settlement_unknown.no_money_state": p(
+    "и состояния денег рассказ не называет: удержаны они, списаны или возвращены — это у Платформы, приложение не читало",
+    "and the story does not name the state of the money: held, debited or refunded — that is at the Platform, the app did not read it",
+  ),
+  "settlement_unknown.no_guess": p(
+    "и ничего не додумано: отмены агент не посылал, остаток бюджета приложение само не считает",
+    "and nothing was inferred: the agent sent no cancellation and the app does not compute the budget left itself",
   ),
 } as const;
 

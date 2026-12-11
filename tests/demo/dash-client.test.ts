@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Interpretation } from "../../src/dashboards/interpret.js";
 import { CONTROL, PHRASES, SCREEN, STORY } from "../../src/dashboards/phrases.js";
-import { ABSENT_KEYS } from "../../src/dashboards/story.js";
+import { absentKeysOf } from "../../src/dashboards/story.js";
 import { interpretPage } from "../../src/demo/dash.js";
 
 const SCRIPT = readFileSync(new URL("../../src/demo/public/dash/interpret.js", import.meta.url), "utf8");
@@ -317,7 +317,7 @@ describe("скрипт экрана «Контроль» (К2.3б)", () => {
         title: STORY["reserve_hanging.title"],
         events: [PHRASES.scenario["order.placed"]!, PHRASES.scenario["payment.started"]!],
         moment: STORY["reserve_hanging.moment"],
-        absent: ABSENT_KEYS.map((k) => STORY[k]),
+        absent: absentKeysOf("reserve_hanging").map((k) => STORY[k]),
       };
       const base = { name: "fault", startedAt: "2026-11-09T12:00:00.000Z", closed: true, early: { next: false, prev: false } };
       s.send([
@@ -345,8 +345,31 @@ describe("скрипт экрана «Контроль» (К2.3б)", () => {
         // Вид случая — в разметке, чтобы снимок экрана говорил, о каком случае речь.
         expect(card.all().find((n) => n.className === "story")!.dataset["case"], key).toBe("reserve_hanging");
       }
+      // **Второй случай рисуется тоже**, и на обоих языках: словарь у него свой, и без показа он существовал бы только
+      // в тестах признака (находка № 9 шестого ревью).
+      const second = {
+        case: "settlement_unknown",
+        title: STORY["settlement_unknown.title"],
+        events: [PHRASES.scenario["payment.started"]!],
+        moment: STORY["settlement_unknown.moment"],
+        absent: absentKeysOf("settlement_unknown").map((k) => STORY[k]),
+      };
+      s.send([{ ...base, key: 95, story: second }]);
+      const card2 = [...s.box.children].find((c) => c.dataset["key"] === "95")!;
+      expect(card2.text(), lang).toContain(STORY["settlement_unknown.title"][lang]);
+      expect(card2.all().find((n) => n.className === "story-moment")!.text()).toBe(STORY["settlement_unknown.moment"][lang]);
+      for (const a of second.absent) expect(card2.text(), lang).toContain(a[lang]);
+      expect(card2.all().find((n) => n.className === "story")!.dataset["case"]).toBe("settlement_unknown");
+      // И разметки в тексте для человека нет ни у одного случая: звёздочки зритель увидел бы как звёздочки.
+      expect(card2.text()).not.toContain("**");
+
       // Случая нет — блока нет вовсе: пустой рамки с заголовками зритель не видит.
-      const empty = cards.get("85")!;
+      s.send([
+        { ...base, key: 70, fault: { test: "Н-12", outcome: "marked" }, story },
+        { ...base, key: 85, name: "unknown" },
+      ]);
+      const cards2 = new Map([...s.box.children].map((c) => [c.dataset["key"], c]));
+      const empty = cards2.get("85")!;
       expect(empty.all().some((n) => n.className === "story")).toBe(false);
       expect(empty.text()).not.toContain(CONTROL["story.moment"][lang]);
       expect(empty.text()).toContain(CONTROL["no.passport"][lang]);

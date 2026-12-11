@@ -4,12 +4,23 @@ import { describe, expect, it } from "vitest";
 import { splitRuns } from "../../src/dashboards/control.js";
 import { createControlFeed, markdownCell } from "../../src/dashboards/control-feed.js";
 import type { FeedEvent, InterpretFeed } from "../../src/dashboards/feed.js";
-import type { Interpretation } from "../../src/dashboards/interpret.js";
+import { interpret, LOCAL_STAND_EMULATED, type Interpretation } from "../../src/dashboards/interpret.js";
 import { PASSPORTS, type Match } from "../../src/dashboards/passports.js";
-import { HOLD_STEP, storyOf } from "../../src/dashboards/story.js";
+import { HOLD_STEP, STOP_RECORD, storyOf, UNCONFIRMED_CODE } from "../../src/dashboards/story.js";
+import { parseWireItem } from "../../src/dashboards/wire.js";
+import { buildDiagSnapshot } from "../../src/demo/diag.js";
 import { rawInHumanText } from "./human-text.js";
 
 const T0 = Date.parse("2026-11-09T12:00:00.000Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** Настоящая запись ленты: линия шины → разбор → интерпретация. Для фикстуры случая `Г5.2` рукописный объект не годится
+ *  (находка ревью подагента № 8): поля `stage` и `level`, написанные руками, и прятали блокер. */
+function real(seq: number, atMs: number, line: unknown): Interpretation {
+  const w = parseWireItem(line);
+  if (w === undefined) throw new Error(`линия ${seq} в ${iso(atMs)} не прошла разбор`);
+  return interpret(w, { snapshot: buildDiagSnapshot(), emulated: LOCAL_STAND_EMULATED });
+}
 const W = 5000;
 
 function rec(seq: number, m: Match, atMs: number): Interpretation {
@@ -312,33 +323,47 @@ describe("лента «Контроля» (К2.3б)", () => {
     for (const key of [10, 20]) expect(md.find((l) => l.startsWith(`| ${key} `)), String(key)).toContain("эмулятор клиента: авто");
   });
 
-  it("Г5.2: рассказ о случае — у прогона любого вида, и только после срока; итог рассказ снимает", () => {
+  it("Г5.2: рассказ о случае — у прогона любого вида, полем прогона; без слова ядра рассказа нет", () => {
     // Рассказ зрителю (Г5.2) идёт полем прогона, а не отдельной лентой: экран берёт его оттуда же, откуда итог
-    // контролёра. До срока его нет — итог ещё может прийти; после срока он появляется у прогона **без паспорта** тоже,
-    // иначе случай драйвера зритель не увидел бы.
-    const items = [rec(10, { stream: "scenario", ref: "run.unknown" }, T0), rec(11, { stream: "scenario", ref: HOLD_STEP }, T0 + 1)];
+    // контролёра. Он появляется у прогона **без паспорта** тоже, иначе случай драйвера зритель не увидел бы.
+    //
+    // Записи здесь — настоящие, через разбор линии и `interpret` (находка ревью подагента № 8 к `Г5.2б`): рукописный
+    // объект с полями `stage`/`level` руками — ровно тот механизм, который спрятал блокер, и в фикстуре случая его быть
+    // не должно.
+    const started = [
+      real(10, T0, { stream: "scenario", line: { seq: 10, at: iso(T0), step: "run.unknown", params: {} } }),
+      // `cart.card` несёт **только** поручение-намерение (`intent_id`) — поручения корзины у этого шага у источника нет
+      // (блокер № 3 пятого ревью: прежняя фикстура держалась на форме, которой не бывает, и приравнивала две сущности).
+      real(11, T0 + 1, { stream: "scenario", line: { seq: 11, at: iso(T0 + 1), step: "cart.card", params: { intent_id: "int_cf", title: "товар" } } }),
+      real(12, T0 + 2, { stream: "scenario", line: { seq: 12, at: iso(T0 + 2), step: "cart.created", params: { mandate_id: "mnd_cart_cf", intent_id: "int_cf" } } }),
+      real(13, T0 + 3, { stream: "scenario", line: { seq: 13, at: iso(T0 + 3), step: HOLD_STEP, params: { order_id: "ord_cf" } } }),
+    ];
     const s = setup();
-    s.add(items);
-    s.at(T0 + 1000);
-    expect(s.c.runs()[0]!.closed).toBe(false);
-    expect(s.c.runs()[0]!.story).toBeUndefined();
+    s.add(started);
     s.at(T0 + 10_000);
-    const v = s.c.runs()[0]!;
-    expect(v.closed).toBe(true);
+    // Оплата начата, итога не видно — и рассказа всё равно нет: слова ядра на ленте ещё нет.
+    expect(s.c.runs()[0]!.closed).toBe(true);
+    expect(s.c.runs()[0]!.story).toBeUndefined();
+    // Ядро сказало своё слово — рассказ появился.
+    // Слово ядра приходит с **поручением-намерением** — тем самым, что несёт `cart.card`; поручение корзины и заказ в
+    // фикстуре имеют свои, отличные значения.
+    const items = [...started, real(14, T0 + 4, { stream: "console", line: { seq: 14, at: iso(T0 + 4), kind: STOP_RECORD, detail: "STOPPED", reason: UNCONFIRMED_CODE, mandate: "int_cf" } })];
+    const t = setup();
+    t.add(items);
+    t.at(T0 + 10_000);
+    const v = t.c.runs()[0]!;
     expect(v.story?.case).toBe("reserve_hanging");
     // Слова — те же, что отдаёт `storyOf` по этим же записям: лента их не переписывает.
-    expect(v.story).toEqual(storyOf(splitRuns(items)[0]!.items, { closed: true }));
-    // Прогон кончился — рассказа нет: ни одна строка «повисло» над завершённым прогоном не висит. Остановка берётся
-    // шагом остановки ядра (стадия «Итог»), а не рукописным событием: ровно блокер № 1 ревью подагента Г5.2.
-    const t = setup();
-    t.add([
-      rec(20, { stream: "scenario", ref: "run.unknown" }, T0),
-      rec(21, { stream: "scenario", ref: HOLD_STEP }, T0 + 1),
-      { ...rec(22, { stream: "scenario", ref: "upk.declined" }, T0 + 2), stage: "outcome" },
-    ]);
-    t.at(T0 + 10_000);
-    expect(t.c.runs()[0]!.closed).toBe(true);
-    expect(t.c.runs()[0]!.story).toBeUndefined();
+    expect(v.story).toEqual(storyOf(splitRuns(items)[0]!.items));
+    // И отрицательная сторона на уровне ленты (находка ревью подагента № 4 к `Г5.2б` — при переписывании она пропала):
+    // прогон, который **кончился** решением клиента, рассказа не получает. Слово ядра здесь другое — «что осталось
+    // незавершённым», а не «итог неизвестен».
+    const done = [...started, real(15, T0 + 5, { stream: "console", line: { seq: 15, at: iso(T0 + 5), kind: STOP_RECORD, detail: "STOPPED", reason: "CONFIRMATION_REJECTED", mandate: "int_cf" } })];
+    const d = setup();
+    d.add(done);
+    d.at(T0 + 10_000);
+    expect(d.c.runs()[0]!.closed).toBe(true);
+    expect(d.c.runs()[0]!.story).toBeUndefined();
   });
 
   it("слушатель получает прогоны при изменении, без повторов одного и того же", () => {
