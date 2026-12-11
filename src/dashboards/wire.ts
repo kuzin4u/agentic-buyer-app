@@ -160,10 +160,12 @@ function parseConsole(l: unknown): WireConsoleLine | undefined {
 /** Параметры шагов сюжета, которые экраны получают (инвариант 1): перечень ключей шагов демо-стенда. Ключ вне перечня
  *  не переносится. Ссылка страницы УПК (`upk_url`) экранам не нужна — шага достаточно. */
 export const WIRE_SCENARIO_PARAMS = [
-  "amount", "candidates", "code", "codes", "confirmation_id", "contour", "delivery_cost", "delivery_days", "delivery_method",
+  "amount", "by", "candidates", "code", "codes", "confirmation_id", "contour", "delivery_cost", "delivery_days", "delivery_method",
   "intent_id", "limit", "mandate_id", "market", "merchant_id", "op_ref", "order_id", "price", "qty", "reply", "shop_id", "sku", "state",
   "status", "subject", "test", "threshold", "title", "total", "unavailable", "valid_to",
 ] as const;
+// `by` — кто взвёл сбой стенда (провенанс взвода, решение владельца 08.12.2026): без него признак не доходил бы ни до
+// линии «Контроль», ни до акта, и взвод прогоном читался бы там как нажатие человека. Значение, не идентификатор.
 // `shop_id` — витрина шагов драйвера «ПР» (`fault.note.armed`, `catalog_read`, `disarmed`, `fault.recorded`): раньше
 // отбрасывался, и `{shop_id}` во фразах `phrases.ts` всегда выпадал (Х5, ревью Х5 № 1). Идентификатор — инвариант 1 не задет.
 

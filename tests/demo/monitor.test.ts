@@ -10,6 +10,8 @@ import { MESSAGES, langOf } from "../../src/demo/i18n.js";
 import { formatMoney, moneyView } from "../../src/demo/money.js";
 import { startDemo, type Demo } from "../../src/demo/run.js";
 import { loadBrand, startMonitorServer } from "../../src/demo/server.js";
+import { REACTION_BY } from "../../src/demo/pult-act.js";
+import { pageEnv } from "../support/fake-dom.js";
 import type { FeedItem } from "agentic-buyer-ref/src/agent/ports/events.js";
 import type { JournalEntry } from "agentic-buyer-ref/src/agent/journal/index.js";
 
@@ -253,6 +255,43 @@ describe("инвариант 1: в ленте только поля из пер�
   it("скрипт страницы не строит разметку из строк", () => {
     const js = readFileSync("src/demo/public/monitor.js", "utf8");
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
+  });
+
+});
+
+describe("монитор: провенанс взвода на странице (П26)", () => {
+  let demo: Demo;
+  beforeAll(async () => {
+    demo = await startDemo({ passMs: 0, faults: true }); // «кто взвёл» виден только в режиме сбоев — там и взводят
+  }, 30_000);
+  afterAll(async () => {
+    await demo?.close();
+  });
+
+  it("шаг stand_fault.* показывает «кто» словами словаря, значения на экране нет, признака нет — названный пробел", async () => {
+    const js = readFileSync("src/demo/public/monitor.js", "utf8");
+    for (const lang of ["ru", "en"] as const) {
+      const env = pageEnv(await (await fetch(`${demo.monitor.url}/?lang=${lang}`)).text());
+      env.run(js);
+      let seq = 0;
+      const say = (params: Record<string, unknown>) => {
+        env.sources[0]!.send({
+          stream: "scenario",
+          line: { seq: ++seq, at: new Date().toISOString(), step: "stand_fault.armed", params: { test: "Н-12", ...params } },
+        });
+        return env.document.getElementById("console")!.firstChild!.textContent;
+      };
+      // Слово — из словаря страницы (`by.*`), а не записано здесь: обе стороны сверки руками не пишутся (Р-1730).
+      for (const by of REACTION_BY) {
+        const text = say({ by });
+        expect(text, `${by} ${lang}`).toContain(MESSAGES[lang][`by.${by}` as keyof (typeof MESSAGES)["ru"]]);
+        expect(text, `${by} ${lang}`).not.toContain(by); // значение признака зритель не видит (К1.4а: кодов в тексте нет)
+      }
+      // Признака нет — названный пробел, и «человеком» из текста не возникает: пустое место читалось бы как оно.
+      const none = say({});
+      expect(none, lang).toContain(MESSAGES[lang]["by.unknown"]);
+      expect(none, lang).not.toContain(MESSAGES[lang]["by.operator"]);
+    }
   });
 });
 

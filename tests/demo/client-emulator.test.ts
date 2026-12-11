@@ -514,6 +514,9 @@ const ISSUER_OK: readonly [string | undefined, RegExp][] = [
   ["src/demo/run.ts", /new ClientEmulator\(\{ issuer: stand\.stand\.issuer,/g],
   // Сборка стенда: ответ эмитента на уведомление ADP (локальная переменная).
   ["src/demo/stand.ts", /const issuer = await s\.app\.inject\(|\bissuer\.statusCode\b/g],
+  // Сборка стенда: код участника банка для **формы** ссылки клиента (ПИ-8, Г3.1а) — чтение данных, а не решение за
+  // клиента. Запись точная: ровно этот вызов в этом файле; `issuer` в любом другом виде границу по-прежнему ломает.
+  ["src/demo/stand.ts", /demoPrincipal\(s\.issuer\.participant_code\)/g],
   // Тип стенда сюжетов (П-11.4г): банк сужен до чтений — запись самого сужения.
   ["src/demo/scenarios.ts", /readonly issuer: Pick<StandIssuer, "upkCode" \| "setLimits">/g],
 ];
@@ -578,7 +581,8 @@ describe("П-11.4в: граница эмулятора клиента (П5 п. 5
       put("src/demo/run.ts", 'import { x } from "./client-emulator.js";\nnew ClientEmulator({ issuer: stand.stand.issuer, answerCart: (agree) => sc.answerCart(agree) });\n');
       put("src/demo/server.ts", 'o.scenarios.answerCart(what === "cart/accept");\n');
       put("src/demo/scenarios.ts", "  answerCart(agree: boolean): ScenarioStart {\nawait this.#d.stand.issuer.upkCode(id);\n");
-      put("src/demo/stand.ts", "const issuer = await s.app.inject({});\nissuer.statusCode;\n");
+      // Третья запись белого списка сборки стенда (Г3.1а): код участника банка для формы ссылки клиента — разрешён.
+      put("src/demo/stand.ts", "const issuer = await s.app.inject({});\nissuer.statusCode;\ndemoPrincipal(s.issuer.participant_code);\n");
       expect(emulatorBoundary(tmp)).toEqual([]);
       const breaks: Record<string, string> = {
         "src/pult/feed.ts": 'import { x } from "../demo/client-emulator.ts";\n',
@@ -591,12 +595,17 @@ describe("П-11.4в: граница эмулятора клиента (П5 п. 5
         "src/demo/g.ts": "fetch(u, { headers: stand.issuer.signRequest('POST', p, '', now) });\n",
         "src/demo/h.ts": 'stand.app.inject({ method: "POST", url: "/participants/v1/mandates/m/sign" });\n',
         "src/demo/i.ts": 'sc["answerCart"](true);\n',
+        // Г3.1а: запись белого списка узкая, и это показано поломкой, а не словами. Тот же разрешённый вызов в другом
+        // файле — нарушение; в самой сборке стенда разрешённый вызов **не прикрывает** соседнее средство действия за
+        // клиента (близкий промах: `sign` рядом с `participant_code`).
+        "src/demo/j.ts": "demoPrincipal(s.issuer.participant_code);\n",
+        "src/demo/stand.ts": "demoPrincipal(s.issuer.participant_code);\ns.issuer.sign(id);\n",
       };
       for (const [rel, text] of Object.entries(breaks)) put(rel, text);
       expect(emulatorBoundary(tmp).sort()).toEqual(
         [
           "src/pult/feed.ts → client-emulator",
-          ...["a", "b", "c", "d", "e", "f", "g"].map((x) => `src/demo/${x}.ts → issuer вне белого списка`),
+          ...["a", "b", "c", "d", "e", "f", "g", "j", "stand"].map((x) => `src/demo/${x}.ts → issuer вне белого списка`),
           "src/demo/h.ts → app.inject",
           "src/demo/h.ts → адрес шлюза участников",
           "src/demo/i.ts → answerCart",

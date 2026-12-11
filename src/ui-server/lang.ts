@@ -90,14 +90,22 @@ export type UiTextKey = keyof typeof UI_TEXT;
 export const DONE_TEXT: Readonly<Record<UiState, Phrase>> = {
   NEW: { ru: "Покупка начата", en: "Purchase started" },
   INTENT_PENDING: { ru: "Поручение ждёт вашей подписи в банке", en: "The mandate is awaiting your signature in the bank" },
-  INTENT_ACTIVE: { ru: "Поручение подписано, идёт поиск", en: "Mandate signed, search in progress" },
+  // «Подписано» здесь сказать нельзя: переход `NEW → INTENT_ACTIVE` ядро разрешает и **без новой подписи** (повтор тем
+  // же ключом позже 24 ч — мандат сразу ACTIVE, `pipeline/machine.ts`). Состояние значит «действует», а не «подписано»
+  // только что (кирпич `Г5.2ж`, находка № 11 ревью к `Г5.2д`).
+  INTENT_ACTIVE: { ru: "Поручение действует, идёт поиск", en: "The mandate is active, search in progress" },
   OFFERS: { ru: "Варианты найдены", en: "Options found" },
-  CART_PENDING: { ru: "Идёт живая проверка у продавца", en: "Live check with the seller in progress" },
+  // `CART_PENDING` у ядра — «проект корзины допущен политикой, поручение корзины запрошено, **ждёт подписи**», а не
+  // живая проверка (она к этому моменту уже прошла, иначе заказа бы не было). Текст говорил человеку не о том.
+  CART_PENDING: { ru: "Корзина ждёт вашей подписи в банке", en: "The cart is awaiting your signature in the bank" },
   CART_ACTIVE: { ru: "Корзина собрана", en: "Cart assembled" },
   ORDERED: { ru: "Заказ у продавца создан", en: "Order created with the seller" },
   CONFIRMING: { ru: "Ждём вашего подтверждения", en: "Awaiting your confirmation" },
   AUTHORIZING: { ru: "Идёт оплата", en: "Payment in progress" },
-  SETTLING: { ru: "Оплата прошла, ждём итога расчёта", en: "Payment authorised, awaiting settlement" },
+  // **«Оплата прошла» сказать нельзя** — это утверждение об итоге, которого приложение у Платформы не читало
+  // (инвариант 6): состояние значит «операция одобрена, итог расчёта ещё не пришёл», и ядро человеку говорит
+  // «списание пока не подтверждено». В английской строке так и было сказано — расходились именно языки.
+  SETTLING: { ru: "Оплата одобрена банком, ждём итога расчёта", en: "Payment authorised by the bank, awaiting settlement" },
   DONE: { ru: "Покупка завершена", en: "Purchase completed" },
   STOPPED: { ru: "Покупка остановлена", en: "Purchase stopped" },
 };

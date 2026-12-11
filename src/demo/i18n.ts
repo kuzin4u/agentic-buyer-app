@@ -50,6 +50,8 @@ const ru = {
   "cli.started": "Демо-стенд запущен (только 127.0.0.1). Агент и Платформа настоящие, остальное — эмуляторы.",
   "cli.monitor": "монитор операций",
   "cli.interpret": "экран интерпретации",
+  // Экран «Контроль» печатается с Г5.2: на нём зритель читает рассказ о случае прогона, и без адреса он его не нашёл бы.
+  "cli.control": "экран «Контроль»",
   "cli.pult": "пульт",
   // {sec} — срок из `stand.params.order_hold_sec` (ревью П-1.3 № 5, П-8.1), не литерал.
   "cli.faults": "режим сбоев: вкл. (DEMO_FAULTS=1) — прогон тестов пульта, срок подтверждения {sec} с; для показа людям не включать",
@@ -217,9 +219,13 @@ const ru = {
   "step.client.confirm_failed": "Эмулятор клиента: решение по запросу {confirmation_id} не прошло — {status}, {code}.",
   "step.client.revoked": "Эмулятор клиента: отозвал поручение {mandate_id} в банке — по сценарию теста.",
   "step.client.revoke_failed": "Эмулятор клиента: отзыв поручения {mandate_id} не прошёл — {status}, {code}.",
-  // Сбой стенда «П», взведённый человеком (П-11.2б): не нарушитель (ПР) и не эмулятор клиента.
-  "step.stand_fault.armed": "Сбой стенда (П) {test} взведён человеком — витрина {shop_id}, продавец {merchant_id}.",
-  "step.stand_fault.disarmed": "Сбой стенда (П) {test} снят человеком.",
+  // Сбой стенда «П» (П-11.2б): не нарушитель (ПР) и не эмулятор клиента. Взводит человек или прогон показа — «кто» в тексте.
+  // Кто взвёл — пометкой в самом тексте (провенанс взвода, решение владельца 08.12.2026): «человеком» или «прогоном показа».
+  "step.stand_fault.armed": "Сбой стенда (П) {test} взведён {by} — витрина {shop_id}, продавец {merchant_id}.",
+  "step.stand_fault.disarmed": "Сбой стенда (П) {test} снят {by}.",
+  "by.operator": "человеком",
+  "by.test": "прогоном показа",
+  "by.unknown": "без пометки «кто»",
   "scenario.expired": "10. Срок поручения истёк",
   "scenario.expired_note":
     "Своё поручение с коротким сроком (карточка выше) — подпишите его в банке, пока срок не вышел. Сюжет дождётся конца срока и попробует купить: агент остановится сам до витрин, корзины и оплаты.",
@@ -336,6 +342,7 @@ const en: Record<MessageKey, string> = {
   "cli.started": "Demo stand is running (127.0.0.1 only). Agent and Platform are real, the rest are emulators.",
   "cli.monitor": "operations monitor",
   "cli.interpret": "interpretation screen",
+  "cli.control": "Control screen",
   "cli.pult": "console",
   "cli.faults": "fault mode: on (DEMO_FAULTS=1) — console test run, confirmation deadline {sec} s; do not use for live demos",
   "mode.faults": "fault mode: on",
@@ -496,8 +503,12 @@ const en: Record<MessageKey, string> = {
   "step.client.confirm_failed": "Client emulator: the decision on request {confirmation_id} failed — {status}, {code}.",
   "step.client.revoked": "Client emulator: revoked mandate {mandate_id} in the bank — per the test scenario.",
   "step.client.revoke_failed": "Client emulator: revoking mandate {mandate_id} failed — {status}, {code}.",
-  "step.stand_fault.armed": "Stand fault (П) {test} armed by a person — shop {shop_id}, merchant {merchant_id}.",
-  "step.stand_fault.disarmed": "Stand fault (П) {test} disarmed by a person.",
+  // Предлог — в самом слове признака («by a person», «with no “who” mark»): иначе «armed by with no “who” mark».
+  "step.stand_fault.armed": "Stand fault (П) {test} armed {by} — shop {shop_id}, merchant {merchant_id}.",
+  "step.stand_fault.disarmed": "Stand fault (П) {test} disarmed {by}.",
+  "by.operator": "by a person",
+  "by.test": "by the show run",
+  "by.unknown": "with no “who” mark",
   "scenario.expired": "10. The mandate has expired",
   "scenario.expired_note":
     "Its own mandate with a short validity (card above) — sign it in the bank before it runs out. The scenario waits for the end of the validity and tries to buy: the agent stops itself before shops, cart and payment.",

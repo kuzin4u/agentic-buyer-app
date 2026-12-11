@@ -5,7 +5,7 @@
 // Таблицы читаются только по собственным ключам (`own`): имя из записи — данные, не ключ прототипа (ревью К1.3 Б1).
 import type { DiagAction, DiagComponent, DiagEntryWire, DiagRegistryId, DiagSnapshot, DiagSource, DiagTexts, WireItem, WireLang, WireMoney, WireMonitorEvent } from "./wire.js";
 import { WIRE_ID_KEYS } from "./wire.js";
-import { CODE_WORDS, PHRASES, type Phrase } from "./phrases.js";
+import { BY_UNKNOWN, BY_WORDS, CODE_WORDS, CONFIRMATION_STATE_WORDS, EVENT_WORDS, OPERATION_STATE_WORDS, PHRASES, PURCHASE_STATE_WORDS, STOP_CAUSE_WORDS, type Phrase } from "./phrases.js";
 
 export const STAGES = ["mandate", "search", "cart", "payment", "confirmation", "outcome", "revoke", "service"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -73,6 +73,16 @@ export interface Interpretation {
   /** Код из поля шага `code` целиком, у шага с кодом теста (`test`): составной — через запятую (`PREP_FAILED,NO_RESPONSE`);
    *  каждая часть — по форме кода (П-4.1а, ревью № 2: в `who.code` — только первая часть). */
   readonly testCode?: string;
+  /** Кто взвёл сбой стенда (`params.by`, провенанс взвода — П26, решение владельца 08.12.2026): **только** у шагов
+   *  `stand_fault.*`. Это данные, а не полномочие: значение идёт как есть, словами его делает показ (`BY_WORDS`, а
+   *  отсутствие — названный пробел `BY_UNKNOWN`). Признак нужен строкой **структурно**, а не только внутри фразы: по нему
+   *  таблица тестов и акт ACC-1 помечают каждую строку, а из текста фразы такую пометку пришлось бы вынимать разбором. */
+  readonly by?: string;
+  /** **Состояние покупки, записанное ядром** — поле `detail` записи `purchase.stage` без уточнения: `STOPPED` и у формы
+   *  `STOPPED:уточнение` (Р40 п. 6 ядра), `SETTLING`, `ORDERED` и прочие состояния конвейера. Признак нужен
+   *  структурно: по нему опознаётся остановка покупки (а не переход) и отличается остановка **после прочитанного
+   *  одобрения** операции — там итог частью прочитан, и это другой случай (`story.ts`). */
+  readonly purchaseState?: string;
   /** Срок поручения (ISO) — только у шага `intent.created`, из поля `valid_to` (данные поручения ядра, П-11.5б окна Б);
    *  по нему пульт различает «вне пределов» и «срок» у отказа `MANDATE_OUT_OF_SCOPE` (П-5.1а, Р-1524, Р-1525, Р-1536).
    *  Другие шаги (`expiry.wait` — рассказ сюжета) признаком не служат. */
@@ -106,6 +116,14 @@ export const LOCAL_STAND_EMULATED: readonly Role[] = ["bank", "merchant"];
 const own = <T>(map: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
 
 const CODE_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** Записи журнала, в `detail` которых лежит **код витрины**: их называет источник — «в журнал код витрины идёт только
+ *  как detail (shop.call, shop.unavailable)» (`declines/merchant.ts`). Префиксом `shop.` здесь обойтись нельзя: у
+ *  `shop.readiness` в том же поле лежит код ПАО, код TLS или `HTTP_<статус>`, а имена четырёх кодов у ПАО и у витрины
+ *  совпадают (`SIGNATURE_INVALID`, `KEY_EXPIRED`, `RATE_LIMITED`, `UPSTREAM_UNAVAILABLE` — ядро предупреждает об этом
+ *  там же), и отказ Платформы уехал бы к зрителю как отказ продавца (блокер ревью подагента к `Г5.2г`). Перечень
+ *  привязан тестом к этой строке источника. */
+export const MERCHANT_CODE_RECORDS: ReadonlySet<string> = new Set(["shop.call", "shop.unavailable"]);
 /** Знаки кода — та же форма; длина — до `CODE_ACCEPTED`: длинный код (драйвер приписывает `UNEXPECTED_` к коду стенда) —
  *  усекается до `CODE_SHOWN`. */
 const CODE_CHARS_RE = /^[A-Z][A-Z0-9_]*$/;
@@ -153,10 +171,20 @@ export type Origin = "platform" | "merchant" | "agent";
 export type Sender = "agent" | "network" | "platform";
 
 /** Карточка по коду и стороне отказа; где соответствие неочевидно — не ставится (ревью К1.3 № 11, № 12). */
-function codeSituation(code: string, origin: Origin, codeDetail: string | undefined): string | undefined {
+function codeSituation(code: string, origin: Origin, codeDetail: string | undefined, journal: boolean): string | undefined {
   if (code === "MANDATE_REVOKED" || code === "DECLINED_MANDATE_REVOKED") return "С-28";
   if (code === "LIMIT_EXCEEDED" && codeDetail === "CLIENT") return "С-26";
-  if (code === "PACKAGE_AGENT_MISMATCH") return origin === "merchant" ? "С-07" : "С-15";
+  // С-07 и С-15 — **две стороны одного отказа**: С-07 это сам отказ витрины в пакете с чужим агентом, С-15 — как его
+  // записал агент («останавливает покупку и не повторяет»; `docs/reference/situations.md` — «та же ситуация со стороны
+  // продавца»). Разводились они по реестру: продавец — С-07, агент — С-15. После правки носителя (`Г5.2г`: код витрины
+  // живёт в `detail` записей `shop.*`) по реестру они больше не расходятся — у обеих сторон реестр продавца, — и С-15
+  // стала бы недостижимой. Поэтому сторона теперь берётся оттуда, где она и есть: строка монитора — это ответ витрины
+  // (С-07), запись журнала — рассказ агента о нём (С-15). Кода витрины в `reason` журнальной записи не бывает
+  // (измерено, см. `lookup`), так что журнальная строка с ним — всегда пересказ агента.
+  // Условие — «строка монитора **от продавца**», а не «не журнал»: иначе любая нежурнальная строка с этим кодом, в том
+  // числе шаг сюжета, получила бы сторону продавца (замечание № 6 второго ревью к `Г5.2г`; сегодня недостижимо, но
+  // умолчания здесь быть не должно).
+  if (code === "PACKAGE_AGENT_MISMATCH") return journal ? "С-15" : origin === "merchant" ? "С-07" : undefined;
   if (code === "SPLIT_WINDOW") return "С-05";
   if (code === "AGENT_UNKNOWN" && origin === "platform") return "С-14";
   if (code === "REQUEST_INVALID") return origin === "platform" ? "С-16" : "С-13";
@@ -167,10 +195,19 @@ function codeSituation(code: string, origin: Origin, codeDetail: string | undefi
 const PLATFORM_COMPONENTS: ReadonlySet<DiagComponent> = new Set(["pao", "pi", "platform"]);
 
 /** Запись реестра: отказ Платформы — только коды ПАО/ПИ/Платформы из реестра агента; отказ продавца — только реестр
- *  продавца (ревью К1.3 № 5, № 6). Журнал агента пересказывает и свои отказы, и отказы продавца: реестр агента, затем
- *  реестр продавца — оба реестра у агента, это его журнал (повторное ревью К1.3 Б3). */
+ *  продавца (ревью К1.3 № 5, № 6); свой отказ агента — только реестр агента.
+ *
+ *  Откатной цепочки «реестр агента → реестр продавца» (стояла здесь по повторному ревью К1.3 Б3) больше нет: она
+ *  **недостижима**, и это измерено у источника, а не выведено рассуждением (решение владельца 11.12.2026, `Г5.2г`).
+ *  Измерение — в тесте, а не копией здесь (копия разошлась бы с ядром молча, Р-1723): `tests/dashboards/interpret.test.ts`,
+ *  «код витрины в журнале живёт в `detail` записей `shop.*`…». Он берёт у реестров ядра коды, которые есть у продавца
+ *  и нет у агента, и показывает, что в `reason` журнальной записи ни один не попадает: единственное место, где ядро
+ *  превращает код витрины в поле записи, кладёт его в `detail` (`adapters/shops/adapter.ts` — `isMerchantCode`), а
+ *  `ShopUnavailableCause` (`ports/shop.ts`) — размеченное объединение, где `detail` и `reason` исключают друг друга.
+ *  Значит для `origin` «агент» второй шаг цепочки не мог сработать ни на одной записи, а совпадающие по имени коды
+ *  находятся первым шагом. */
 function lookup(snapshot: DiagSnapshot, code: string, origin: Origin): { entry: DiagEntryWire; registry: DiagRegistryId } | undefined {
-  const order: readonly DiagRegistryId[] = origin === "merchant" ? ["merchant"] : origin === "platform" ? ["agent"] : ["agent", "merchant"];
+  const order: readonly DiagRegistryId[] = origin === "merchant" ? ["merchant"] : ["agent"];
   for (const id of order) {
     const r = snapshot.registries.find((x) => x.id === id && x.status === "ready");
     const entry = r?.entries.find((e) => e.code === code && (origin !== "platform" || PLATFORM_COMPONENTS.has(e.component)));
@@ -190,7 +227,9 @@ function byRegistry(e: DiagEntryWire): { kind: Kind; verdict: Verdict } {
 export function qualifyCode(
   env: InterpretEnv,
   code: string,
-  o: { origin: Origin; sender: Sender; status?: number; codeDetail?: string },
+  // `journal` — обязателен нарочно: у признака «откуда запись» умолчания нет, иначе новый вызов, его забывший, молча
+  // получил бы сторону продавца (замечание № 6 ревью к `Г5.2г`; та же ошибка умолчания, что запрещает П26).
+  o: { origin: Origin; sender: Sender; status?: number; codeDetail?: string; journal: boolean },
 ): { kind: Kind; who: Who; situation?: string } {
   const found = lookup(env.snapshot, code, o.origin);
   const platformPending = env.snapshot.registries.some((r) => r.id === "platform" && r.status === "pending");
@@ -201,7 +240,7 @@ export function qualifyCode(
       ? { status: "found" as const, registry: found.registry, component: found.entry.component, action: found.entry.action, operator: found.entry.operator }
       : { status: o.origin === "platform" && platformPending ? ("pending" as const) : ("unknown" as const) }),
   };
-  const situation = codeSituation(code, o.origin, o.codeDetail);
+  const situation = codeSituation(code, o.origin, o.codeDetail, o.journal);
   const sit = situation !== undefined ? { situation } : {};
 
   // Фрод: попытку остановила другая сторона — «так и должно быть».
@@ -243,10 +282,38 @@ export function codeWords(v: string, lang: WireLang): string {
     .join(", ");
 }
 
+/** Состояние покупки или операции — словами зрителю. Форма значения измерена у ядра: у `purchase.stage` это либо
+ *  состояние, либо `STOPPED:уточнение` (`PurchaseState | STOPPED:${StopCause}`), у `operation.status` — состояние
+ *  операции. Неизвестное слово остаётся как есть: лучше машинное слово, чем молчание (`Г5.2д`). */
+export function stateWords(v: string, lang: WireLang, words: Readonly<Record<string, Phrase>>): string {
+  const [state, cause] = v.split(":");
+  const said = own(words, state ?? "")?.[lang] ?? state ?? v;
+  // Уточнение остановки — из своего словаря: у источника это закрытый перечень, который с кодами реестра нарочно не
+  // пересекается (`STOP_CAUSES`), поэтому спрашивать о нём `CODE_WORDS` было бы спрашиванием не того словаря.
+  if (cause === undefined) return said;
+  return `${said} — ${own(STOP_CAUSE_WORDS, cause)?.[lang] ?? codeWords(cause, lang)}`;
+}
+
+/** Записи, у которых `detail` — состояние, а не свободное значение: ровно их `detail` переводится в слова. */
+export const STATE_DETAIL: Readonly<Record<string, Readonly<Record<string, Phrase>>>> = {
+  "purchase.stage": PURCHASE_STATE_WORDS,
+  "operation.status": OPERATION_STATE_WORDS,
+  "confirmation.status": CONFIRMATION_STATE_WORDS,
+  "event.handled": EVENT_WORDS,
+};
+
 /** Подстановка `{ключ}`. Необязательная часть шаблона — в `[…]`: выпадает целиком, если подставить в ней нечего
  *  (сумма или код не пришли — ревью К1.3 № 9, № 10). Скобки разбираются в шаблоне до подстановки данных. */
 function fill(p: Phrase, params: Readonly<Record<string, unknown>>): Texts {
   const value = (k: string, lang: WireLang) => {
+    // Кто взвёл (провенанс взвода) — **до** общей проверки «параметра нет»: значение показывается словами, незнакомое
+    // остаётся как есть, а отсутствие признака — названный пробел (`BY_UNKNOWN`), не пустое место. Пустое место в
+    // «Сбой стенда (П) Н-11 снят » читалось бы как недосказанное «человеком» — то ложное «да», против которого
+    // провенанс и введён (П26). Поэтому ветка стоит первой и ничего не возвращает пустым.
+    if (k === "by") {
+      const b = params["by"];
+      return typeof b === "string" ? (own(BY_WORDS, b)?.[lang] ?? b) : BY_UNKNOWN[lang];
+    }
     if (!Object.hasOwn(params, k)) return "";
     const v = params[k];
     return CODE_PARAMS.has(k) && typeof v === "string" ? codeWords(v, lang) : fmt(v, lang);
@@ -339,6 +406,7 @@ function interpretMonitor(item: Extract<WireItem, { stream: "monitor" }>, env: I
     const q = qualifyCode(env, e.code, {
       origin: toMerchant ? "merchant" : "platform",
       sender,
+      journal: false, // строка монитора: это сам ответ витрины или Платформы, а не пересказ агента
       ...(e.status !== undefined && { status: e.status }),
       ...(e.codeDetail !== undefined && { codeDetail: e.codeDetail }),
     });
@@ -396,7 +464,7 @@ const STEP_STAGE: Readonly<Record<string, Stage>> = {
   fault: "service",
   // Эмулятор клиента «Авто» (П5, доп. 1): пометка действия за клиента; сам факт (подпись, решение) — запись стенда.
   client: "service",
-  // Сбой стенда «П», взведённый человеком (П-11.2б): настройка стенда, не стадия покупки.
+  // Сбой стенда «П» (П-11.2б), взведённый человеком или прогоном показа: настройка стенда, не стадия покупки.
   stand_fault: "service",
   failed: "outcome",
   aborted: "service",
@@ -449,6 +517,23 @@ const STEP_SITUATION: Readonly<Record<string, string>> = {
  *  остановка, изменит и R26. */
 export const STOP_STEPS: ReadonlySet<string> = new Set(["failed", "cart.rejected", "upk.declined", "scope.refused", "suspend.stopped", "expiry.refused"]);
 
+/** **Шаги взвода сбоя стенда — все, у обоих взводящих** (П26, кирпич Г5.1б; блокер ревью подагента № 1). Взвод бывает двух
+ *  происхождений, и перечень из одного шага был дырой: акт писал «взвода не было» ровно в режиме `DEMO_FAULTS=1`, ради
+ *  которого П26 и принят.
+ *  - `stand_fault.armed` — взвод с пульта маршрутом `POST /stand-fault/<Н-xx>/arm`; несёт признак `by` (`operator`
+ *    или `test`), и он обязателен;
+ *  - `fault.note.armed`, `fault.note.armed_no_shop` — взвод **драйвером нарушителя «ПР»**: он взводит сбой у стенда сам
+ *    и ставит свой шаг (модуль драйвера здесь не называется и не ввозится — граница П7 п. 6 дополнение 1 запрещает
+ *    дашбордам и пульту даже упоминать его; шаги сюжета дашборды и так разбирают). Признака `by` у них нет и быть не
+ *    может: взводил драйвер, а не
+ *    нажавший. «Кто» для них — сам драйвер, и подписывается он словами вида строки (П7 п. 4), а не третьим значением
+ *    `by`: маршрут реакций такого значения не принимает и принимать не должен.
+ *  Перечень закрытый и живёт здесь, рядом с `STOP_STEPS`, по той же причине; привязан к источникам тестом
+ *  (`tests/pult/armed-provenance.test.ts`): каждое имя обязано быть в словаре шагов, оба имени драйвера — в его файле. */
+export const ARM_STEPS: ReadonlySet<string> = new Set(["stand_fault.armed", "fault.note.armed", "fault.note.armed_no_shop"]);
+/** Взвод с пульта — единственный шаг взвода, несущий `by`; у взвода драйвера признака нет (см. `ARM_STEPS`). */
+export const ARM_STEP_ROUTE = "stand_fault.armed";
+
 function interpretScenario(item: Extract<WireItem, { stream: "scenario" }>, env: InterpretEnv): Interpretation {
   const l = item.line;
   const head = l.step.split(".")[0]!;
@@ -457,7 +542,7 @@ function interpretScenario(item: Extract<WireItem, { stream: "scenario" }>, env:
   // квалификации не получает. Признак — имя шага: параметр `source: "client-emulator"` есть на шине, но линия дашбордов его не
   // несёт (WIRE_SCENARIO_PARAMS), поэтому префикс `client.` закреплён за эмулятором — шагов сюжета с ним нет.
   const byEmulator = head === "client";
-  // Сбой стенда «П» человеком (П-11.2б) — не действие агента: участник — Платформа (эмулятор), потому что стенд сам называет
+  // Сбой стенда «П» (П-11.2б) — не действие агента: участник — Платформа (эмулятор), потому что стенд сам называет
   // сбои своего перечня «сбоем Платформы» (РП75 п. 3, `dist/stand/demo.js`); образец — шаги оператора Системы `operator.*`.
   const byStand = head === "stand_fault";
   const actor = byEmulator ? "client" : byStand ? "platform" : own(STEP_ACTOR, l.step) ?? "agent";
@@ -472,7 +557,7 @@ function interpretScenario(item: Extract<WireItem, { stream: "scenario" }>, env:
   if (code !== undefined && !byEmulator) {
     // Отказ Платформы (лимит) и сбой эмулятора оператора Системы (сюжет 9) — не агента (ревью П-11.1г № 8).
     const platform = l.step === "limit.declined" || head === "operator";
-    const q = qualifyCode(env, code, { origin: platform ? "platform" : "agent", sender: platform ? "platform" : "agent" });
+    const q = qualifyCode(env, code, { origin: platform ? "platform" : "agent", sender: platform ? "platform" : "agent", journal: false });
     kind = q.kind;
     who = q.who;
     situation = q.situation ?? situation;
@@ -484,11 +569,17 @@ function interpretScenario(item: Extract<WireItem, { stream: "scenario" }>, env:
   const raw = typeof l.params.status === "string" ? l.params.status : typeof l.params.reply === "string" ? l.params.reply : undefined;
   const test = typeof l.params.test === "string" && TEST_RE.test(l.params.test) ? l.params.test : undefined;
   const testCode = test !== undefined && typeof l.params.code === "string" ? codeOfTest(l.params.code) : undefined;
+  // Провенанс взвода (П26) — только у шагов `stand_fault.*`: у прочих шагов `by` смысла «кто взвёл» не имеет, и брать его
+  // откуда попало значило бы помечать строку чужим признаком. Значение не сверяется с перечнем здесь нарочно: перечень
+  // живёт у маршрута реакций (`REACTION_BY`), который признак и принимает, а дашборды его только переносят — незнакомое
+  // значение показывается как есть (так же, как в `fill`), и пропажа признака остаётся видимой.
+  const armedBy = byStand && typeof l.params.by === "string" && l.params.by !== "" ? l.params.by : undefined;
   const vt = l.step === "intent.created" ? l.params.valid_to : undefined;
   const validTo = typeof vt === "object" && vt !== null && "iso" in vt && typeof vt.iso === "string" && Number.isFinite(Date.parse(vt.iso)) ? new Date(vt.iso).toISOString() : undefined;
   return {
     ...(test !== undefined && { test }),
     ...(testCode !== undefined && { testCode }),
+    ...(armedBy !== undefined && { by: armedBy }),
     ...(validTo !== undefined && { validTo }),
     seq: l.seq,
     at: l.at,
@@ -528,13 +619,21 @@ const CONSOLE_STAGE: Readonly<Record<string, Stage>> = {
   "mandate.revoked": "revoke",
   "agent.refused": "mandate",
   "purchase.unfinished": "outcome",
+  // Ядро остановило покупку после отправки пакета и итога не знает (`Г5.2в`): раздел ленты — «Итог», потому что речь
+  // именно об итоге, которого нет.
+  "payment.unconfirmed": "outcome",
 };
 
-/** Стадия конвейера покупки ядра агента (`purchase.stage`, поле detail) → стадия экрана. */
-const PURCHASE_STAGE: Readonly<Record<string, Stage>> = {
+/** Состояние покупки ядра агента (`purchase.stage`, поле `detail`) → раздел экрана.
+ *
+ *  Перечень **закрытый и сверен с `PURCHASE_STATES` ядра обеими сторонами** тестом: здесь стояло `SEARCH`, которого у
+ *  ядра нет, и не стояли `NEW` и `DONE` — оба уезжали в «служебное», то есть начало и конец покупки зритель в разделах
+ *  не видел. Расхождение нашло ревью к `Г5.2д` (замечание № 10): соседний перечень из того же источника разошёлся, и
+ *  не ловил этого никто. */
+export const PURCHASE_STAGE: Readonly<Record<string, Stage>> = {
+  NEW: "mandate",
   INTENT_PENDING: "mandate",
   INTENT_ACTIVE: "mandate",
-  SEARCH: "search",
   OFFERS: "search",
   CART_PENDING: "cart",
   CART_ACTIVE: "cart",
@@ -542,30 +641,65 @@ const PURCHASE_STAGE: Readonly<Record<string, Stage>> = {
   AUTHORIZING: "payment",
   CONFIRMING: "confirmation",
   SETTLING: "outcome",
+  DONE: "outcome",
   STOPPED: "outcome",
 };
 
 /** Записи журнала, которые — шаг сделки (остальные — служебные). */
-const CONSOLE_KEY = new Set(["offer.flagged", "offer.excluded", "agent.refused", "purchase.unfinished", "mandate.revoked"]);
+const CONSOLE_KEY = new Set(["offer.flagged", "offer.excluded", "agent.refused", "purchase.unfinished", "mandate.revoked", "payment.unconfirmed"]);
 
 function interpretConsole(item: Extract<WireItem, { stream: "console" }>, env: InterpretEnv): Interpretation {
   const l = item.line;
   const p = own(PHRASES.console, l.kind);
-  const code = l.reason !== undefined && CODE_RE.test(l.reason) ? l.reason : undefined;
-  let phrase = p ? fill(p, { ...l, code: code ?? "" }) : fallback("Журнал агента", "Agent journal", l.kind);
+  // **Носитель кода витрины — `detail`, а не `reason`.** Прежде код витрины брался у `reason` записей `shop.*` — поля,
+  // в котором его не бывает: у `shop.call` и `shop.unavailable` ядро кладёт код витрины в `detail`, а `reason` там —
+  // один из трёх **своих** кодов (`MERCHANT_CODE_UNKNOWN`, `SHOP_SEARCH_DEADLINE`, `READINESS_UNAVAILABLE`), и поля эти
+  // взаимно исключают друг друга (`ShopUnavailableCause` — размеченное объединение). То есть реестр продавца
+  // спрашивался о коде агента, а настоящий код витрины до зрителя не доходил вовсе (находка ревью чата 08.12,
+  // решение владельца 11.12.2026 — `Г5.2г`).
+  // Код витрины берётся только тогда, когда он **есть в реестре продавца**: в `detail` этих записей ядро кладёт либо
+  // код витрины из перечня, либо `BAD_RESPONSE` / `NO_RESPONSE` — «ответ не по форме» и «ответа нет», а это не коды
+  // отказа и в реестре продавца их нет (измерено живым прогоном: без этой оговорки запись уезжала с вердиктом
+  // «кода нет в реестрах»). Для них остаётся `reason` — свой код агента, как и прежде.
+  const shopDetail = MERCHANT_CODE_RECORDS.has(l.kind) && typeof l.detail === "string" && CODE_RE.test(l.detail) ? l.detail : undefined;
+  // Отказ разбирать `detail` как код витрины — только когда реестр продавца **готов и кода в нём нет**: это и есть
+  // `BAD_RESPONSE` / `NO_RESPONSE`. Если реестр ещё не готов, код пропускается дальше, и зритель получает «реестр
+  // ждёт», а не тишину: иначе настоящий отказ витрины уехал бы нормой без вердикта (замечание № 5 второго ревью
+  // к `Г5.2г`; снимок приходит и с шины, где `pending` допустим).
+  const merchantReady = env.snapshot.registries.some((r) => r.id === "merchant" && r.status === "ready");
+  const shopCode = shopDetail !== undefined && (!merchantReady || lookup(env.snapshot, shopDetail, "merchant") !== undefined) ? shopDetail : undefined;
+  const reasonCode = l.reason !== undefined && CODE_RE.test(l.reason) ? l.reason : undefined;
+  const code = shopCode ?? reasonCode;
+  // Состояние в фразе — **словами**, а не машинным словом ядра: «Покупка — стадия `CART_PENDING`» зрителю ничего не
+  // говорит (находка № 11 пятого ревью подагента, кирпич `Г5.2д`). Переводятся только записи, у которых `detail` и есть
+  // состояние (`STATE_DETAIL`); у остальных `detail` — свободное значение, и трогать его нельзя.
+  const stateDict = own(STATE_DETAIL, l.kind);
+  const said =
+    stateDict !== undefined && typeof l.detail === "string"
+      ? { ru: stateWords(l.detail, "ru", stateDict), en: stateWords(l.detail, "en", stateDict) }
+      : undefined;
+  let phrase = p
+    ? said === undefined
+      ? fill(p, { ...l, code: code ?? "" })
+      : { ru: fill(p, { ...l, detail: said.ru, code: code ?? "" }).ru, en: fill(p, { ...l, detail: said.en, code: code ?? "" }).en }
+    : fallback("Журнал агента", "Agent journal", l.kind);
   let kind: Kind = "norm";
   let who: Who | undefined;
   let situation: string | undefined;
   if (code !== undefined && !TO_HUMAN_CODES.has(code)) {
-    // Причина обращения к витрине — код продавца (реестр продавца); остальное — реестр агента (ревью К1.3 № 6).
-    const q = qualifyCode(env, code, { origin: l.kind.startsWith("shop.") ? "merchant" : "agent", sender: "agent" });
+    // Реестр продавца спрашивается **только о коде витрины** — о том, что лежало в `detail` записи `shop.*`; свой код
+    // агента, даже в записи `shop.*`, разбирается по реестру агента (ревью К1.3 № 6, уточнено `Г5.2г`).
+    const q = qualifyCode(env, code, { origin: shopCode !== undefined ? "merchant" : "agent", sender: "agent", journal: true });
     kind = q.kind;
     who = q.who;
     situation = q.situation;
     if (p === undefined) phrase = fill(PHRASES.agentReason, { code });
     else if (l.kind === "purchase.stage") phrase = fill(PHRASES.agentStopped, { code });
   }
-  const stage = l.kind === "purchase.stage" ? own(PURCHASE_STAGE, l.detail ?? "") ?? "service" : own(CONSOLE_STAGE, l.kind) ?? "service";
+  // Состояние покупки — до уточнения: ядро пишет остановку и формой `STOPPED:уточнение` (Р40 п. 6), и раздел ленты у
+  // неё тот же. Без этого разбора остановленная покупка уезжала в служебный раздел (находка № 4 четвёртого ревью).
+  const purchaseState = l.kind === "purchase.stage" && typeof l.detail === "string" ? l.detail.split(":")[0]! : undefined;
+  const stage = l.kind === "purchase.stage" ? own(PURCHASE_STAGE, purchaseState ?? "") ?? "service" : own(CONSOLE_STAGE, l.kind) ?? "service";
   return {
     seq: l.seq,
     at: l.at,
@@ -580,6 +714,7 @@ function interpretConsole(item: Extract<WireItem, { stream: "console" }>, env: I
     ...(who && { who }),
     ...(situation !== undefined && { situation }),
     ...(l.kind === "pao.call" && typeof l.method === "string" && PAO_METHOD_RE.test(l.method) && { method: l.method }),
+    ...(purchaseState !== undefined && { purchaseState }),
   };
 }
 

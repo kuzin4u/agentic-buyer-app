@@ -18,6 +18,7 @@ import type { JournalEntry } from "agentic-buyer-ref/src/agent/journal/index.js"
 import type { FeedItem } from "agentic-buyer-ref/src/agent/ports/events.js";
 import type { Money } from "agentic-buyer-ref/src/shared/domain.js";
 import { moneyView, timeView, type MoneyView, type TimeView } from "./money.js";
+import { WIRE_CONSOLE_FIELDS } from "../dashboards/wire.js";
 
 /** Параметры шагов сюжета — моменты времени (ISO 8601 от сюжета): в ленту — текстом по языку и машинным значением. */
 const TIME_PARAMS: ReadonlySet<string> = new Set(["valid_to"]);
@@ -89,7 +90,10 @@ export interface ConsoleLine {
   readonly check?: string;
 }
 
-const CONSOLE_FIELDS = ["reason", "detail", "ref", "mandate", "merchant", "method", "result", "status", "check"] as const;
+/** Перечень полей линии журнала — **один** с разбором линии (`WIRE_CONSOLE_FIELDS`), а не вторая рукописная копия:
+ *  производитель и потребитель расходились бы молча, и поле снова терялось бы по дороге к зрителю (замечание № 3
+ *  второго ревью к `Г5.2г`; тот же класс, что исходный блокер). */
+const CONSOLE_FIELDS = WIRE_CONSOLE_FIELDS;
 
 /** Запись журнала сбоев и действий стенда (`stand.demo.log()`) — форма `StandLogEntry` движка пульта (`src/pult/standlog.ts`):
  *  только перечисленные поля; `review` записи «Передать на разбор» не переносится. */

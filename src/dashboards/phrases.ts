@@ -35,10 +35,27 @@ const monitor: Readonly<Record<string, Phrase>> = {
   "confirmation.approved": p("Платформа: клиент подтвердил покупку[ на {amount}]", "Platform: the client confirmed the purchase[ of {amount}]"),
   "confirmation.rejected": p("Платформа: клиент отклонил покупку", "Platform: the client rejected the purchase"),
   "confirmation.expired": p("Платформа: срок подтверждения истёк", "Platform: the confirmation expired"),
-  "operation.authorized": p("Платформа: оплачено[ — {amount}] (итог по подписанному событию)", "Platform: paid[ — {amount}] (outcome from a signed event)"),
-  "operation.declined": p("Платформа: оплата отклонена[ ({code})]", "Platform: payment declined[ ({code})]"),
-  "operation.settled": p("Платформа: списание подтверждено[ — {amount}]", "Platform: settlement confirmed[ — {amount}]"),
-  "operation.refunded": p("Платформа: оформлен возврат[ — {amount}]", "Platform: refund issued[ — {amount}]"),
+  // **Событие потока — сигнал, не итог** (инвариант 6 в редакции П31, правило 4 контракта К-Б). Строка монитора
+  // говорила «Платформа: оплачено[ — {amount}] (итог по подписанному событию)»: во-первых, итог объявлялся по одному
+  // событию, без чтения у Платформы; во-вторых, подписанных событий у ПАО 1.4.0 **не существует** — подписи придут с
+  // 1.5.0, и приписка утверждала то, чего код не измерял. Теперь все четыре строки говорят о приходе события, а итог
+  // зритель читает в строке прочитанного (`operation.status`, после `GET` ядра) — блокер ревью к `Г5.2д`.
+  "operation.authorized": p(
+    "Платформа: пришло событие об одобрении оплаты[ — {amount}]; итог читается у Платформы",
+    "Platform: an authorization event arrived[ — {amount}]; the outcome is read from the Platform",
+  ),
+  "operation.declined": p(
+    "Платформа: пришло событие об отклонении оплаты[ ({code})]; итог читается у Платформы",
+    "Platform: a decline event arrived[ ({code})]; the outcome is read from the Platform",
+  ),
+  "operation.settled": p(
+    "Платформа: пришло событие о подтверждении списания[ — {amount}]; итог читается у Платформы",
+    "Platform: a settlement event arrived[ — {amount}]; the outcome is read from the Platform",
+  ),
+  "operation.refunded": p(
+    "Платформа: пришло событие о возврате[ — {amount}]; итог читается у Платформы",
+    "Platform: a refund event arrived[ — {amount}]; the outcome is read from the Platform",
+  ),
   // Статус допуска агента (РП54): событие несёт только agent_code, основания нет (сюжет 9, П-07).
   "agent.suspended": p("Платформа: агент приостановлен оператором Системы", "Platform: the agent was suspended by the System operator"),
   "agent.reinstated": p("Платформа: приостановление агента снято", "Platform: the agent's suspension was lifted"),
@@ -107,9 +124,10 @@ const scenario: Readonly<Record<string, Phrase>> = {
   "client.confirm_failed": p("Эмулятор клиента: решение по запросу[ {confirmation_id}] не прошло[ — {code}]", "Client emulator: the decision on request[ {confirmation_id}] failed[ — {code}]"),
   "client.revoked": p("Эмулятор клиента: отозвал поручение[ {mandate_id}] в банке", "Client emulator: revoked mandate[ {mandate_id}] in the bank"),
   "client.revoke_failed": p("Эмулятор клиента: отзыв поручения[ {mandate_id}] не прошёл[ — {code}]", "Client emulator: revoking mandate[ {mandate_id}] failed[ — {code}]"),
-  // Сбой стенда «П», взведённый человеком (П-11.2б).
-  "stand_fault.armed": p("Сбой стенда (П) {test} взведён человеком[ — продавец {merchant_id}]", "Stand fault (П) {test} armed by a person[ — merchant {merchant_id}]"),
-  "stand_fault.disarmed": p("Сбой стенда (П) {test} снят человеком", "Stand fault (П) {test} disarmed by a person"),
+  // Сбой стенда «П» (П-11.2б): **кто взвёл** — подстановкой `{by}`, словами `BY_WORDS` (провенанс взвода, решение владельца
+  // 08.12.2026). Безусловного «человеком» в тексте больше нет: взвести может и прогон показа.
+  "stand_fault.armed": p("Сбой стенда (П) {test} взведён {by}[ — продавец {merchant_id}]", "Stand fault (П) {test} armed {by}[ — merchant {merchant_id}]"),
+  "stand_fault.disarmed": p("Сбой стенда (П) {test} снят {by}", "Stand fault (П) {test} disarmed {by}"),
   "fault.failed": p("Нарушитель (ПР): нарушение {test} не разыграно — {code}", "Violator (ПР): violation {test} not played — {code}"),
   "run.expired": p("Начат сюжет 10 «Срок поручения истёк»", "Scenario 10 “The mandate has expired” started"),
   "expiry.wait": p("Поручение[ {mandate_id}] действует до {valid_to} — сюжет ждёт конца срока", "Mandate[ {mandate_id}] is valid until {valid_to} — the scenario waits for it to expire"),
@@ -168,8 +186,8 @@ const console_: Readonly<Record<string, Phrase>> = {
   "pao.call": p("Агент обратился к Платформе", "The agent called the Platform"),
   "shop.call": p("Агент обратился к витрине", "The agent called a shop"),
   "shop.readiness": p("Агент проверил знак готовности продавца {merchant}", "The agent checked merchant {merchant} readiness"),
-  "purchase.stage": p("Покупка — стадия {detail}", "Purchase — stage {detail}"),
-  "event.handled": p("Агент обработал событие {detail}", "The agent handled event {detail}"),
+  "purchase.stage": p("Покупка: {detail}", "Purchase: {detail}"),
+  "event.handled": p("Агент обработал сообщение Платформы {detail}", "The agent handled a Platform message {detail}"),
   "offer.flagged": p("Агент отметил предложение {ref} продавца {merchant}: {code}", "The agent flagged offer {ref} of merchant {merchant}: {code}"),
   "offer.excluded": p("Агент исключил предложения продавца {merchant}: {code}", "The agent excluded offers of merchant {merchant}: {code}"),
   "operation.status": p("Агент узнал состояние операции: {detail}", "The agent learned the operation state: {detail}"),
@@ -179,6 +197,15 @@ const console_: Readonly<Record<string, Phrase>> = {
   "mandate.revoked": p("Агент узнал об отзыве поручения", "The agent learned the mandate was revoked"),
   "agent.refused": p("Агент сам отказался действовать: {code}", "The agent refused to act on its own: {code}"),
   "purchase.unfinished": p("Покупка не завершена: {code}", "Purchase not completed: {code}"),
+  // Г5.2в: пакет оплаты ушёл **или мог уйти** (ядро говорит именно так), покупка остановлена, итога ядро не знает.
+  // Слова не утверждают ни оплаты, ни её отсутствия — приложение итога у Платформы не читало (инвариант 6).
+  // Код здесь — **причина остановки**, а не итог: ядро пишет в эту запись исходную причину (`reason`), а итоговый код
+  // подставляет в запись стадии. Прежние слова «итог ядру неизвестен: MANDATE_REVOKED» выдавали причину за итог
+  // (находка № 12 шестого ревью).
+  "payment.unconfirmed": p(
+    "Оплата начата, подтверждения итога у ядра нет; остановка по причине: {code}",
+    "Payment started, the core has no confirmed outcome; stopped because of: {code}",
+  ),
 };
 
 /** Коды и статусы словами для текста человека (З2, Р-1361, Р-1364): в подстановках `{code}`, `{codes}`, `{reply}`, `{status}`
@@ -186,6 +213,104 @@ const console_: Readonly<Record<string, Phrase>> = {
  *  причина не пропала; коды пяти сюжетов демо-стенда словарь покрывает (тест). Тексты реестров (для оператора) сюда не
  *  попадают: они — только в служебном виде экрана. «Оплачено» — только у события Платформы (инвариант 6), поэтому
  *  ответ витрины PAID — «заказ оплачен» со слов продавца, итог AUTHORIZED — «операция авторизована». */
+/** Кто взвёл сбой стенда (`by`, провенанс взвода) — словами: на шине и в журнале это значение (`operator`, `test`), а в
+ *  тексте человека кодов нет (З2). Значения — те же, что у `by` реакций пульта (`ReactionBy`, источник — `Reaction.by`);
+ *  слова те же, что в словаре монитора (`by.*` в `src/demo/i18n.ts`) — сверяется тестом, чтобы линии не разошлись. */
+export const BY_WORDS: Readonly<Record<string, Phrase>> = {
+  // Предлог — в слове: en-шаблон «armed {by}», иначе «armed by with no “who” mark» у названного пробела ниже.
+  operator: p("человеком", "by a person"),
+  test: p("прогоном показа", "by the show run"),
+};
+
+/** Признак не пришёл: **названный пробел**, а не пустое место. Фраза «Сбой стенда (П) Н-11 снят » без субъекта читается
+ *  легче всего как недосказанное «человеком» — ровно то ложное «да», против которого провенанс и введён (П26). */
+export const BY_UNKNOWN: Phrase = p("без пометки «кто»", "with no “who” mark");
+
+/** **Состояния покупки — словами зрителю.** Ядро пишет их машинным словом в `detail` записи `purchase.stage`
+ *  (`PurchaseState | STOPPED:${StopCause}` — измерено у `pipeline/machine.ts`), и до этого кирпича зритель читал
+ *  «Покупка — стадия `CART_PENDING`». Перечень сверяется с `PURCHASE_STATES` ядра обеими сторонами — тестом, а не
+ *  словом: `tests/dashboards/interpret.test.ts`. Слова — о том, чего ждут и кто действует, а не пересказ имени. */
+export const PURCHASE_STATE_WORDS = {
+  NEW: p("создана, допуск агента не проверен", "created, the agent's admission is unchecked"),
+  INTENT_PENDING: p("поручение запрошено, ждёт подписи человека", "the mandate is requested, awaiting the person's signature"),
+  // «подписано» здесь сказать нельзя: переход `NEW → INTENT_ACTIVE` ядро разрешает **без новой подписи** (повтор тем же
+  // ключом позже 24 ч — мандат сразу ACTIVE), а состояние значит «ACTIVE по GET и держится».
+  INTENT_ACTIVE: p("поручение действует: Платформа подтвердила по запросу", "the mandate is active: confirmed by the Platform on request"),
+  // Две зоны — не украшение, а инвариант 5: вне контура гарантий предложения показываются отдельно.
+  OFFERS: p("выдача готова: предложения в контуре и вне контура", "the offers are ready: inside and outside the guarantee contour"),
+  CART_PENDING: p("поручение корзины запрошено, ждёт подписи человека", "the cart mandate is requested, awaiting the person's signature"),
+  CART_ACTIVE: p("поручение корзины действует", "the cart mandate is active"),
+  ORDERED: p("заказ у продавца создан", "the order is placed with the merchant"),
+  CONFIRMING: p("ждёт решения человека", "awaiting the person's decision"),
+  AUTHORIZING: p("идёт авторизация оплаты", "the payment is being authorized"),
+  SETTLING: p("оплата авторизована, ждёт итога расчёта", "the payment is authorized, awaiting the settlement outcome"),
+  DONE: p("итог расчёта получен", "the settlement outcome is in"),
+  STOPPED: p("остановлена", "stopped"),
+} satisfies Readonly<Record<string, Phrase>>;
+
+/** **Уточнения остановки — словами.** У источника это закрытый перечень, который нарочно **не пересекается с кодами
+ *  реестра** (`STOP_CAUSES`, `pipeline/machine.ts`), поэтому и словарь у них свой, а не `CODE_WORDS`. Сверяется с
+ *  перечнем ядра обеими сторонами в тесте. */
+export const STOP_CAUSE_WORDS = {
+  CART_POLICY_EXCLUDED: p("корзина исключена политикой самого агента", "the cart was excluded by the agent's own policy"),
+} satisfies Readonly<Record<string, Phrase>>;
+
+/** **Состояния операции — словами зрителю.** Их ядро пишет в `detail` записи `operation.status` — той самой, которую
+ *  оно поставило, прочитав операцию у Платформы. Перечень у источника только типом (`OperationStatus` в
+ *  `shared/domain.ts`), поэтому сверка с ним — тоже типом, обеими сторонами, в тесте. */
+export const OPERATION_STATE_WORDS = {
+  // **Слова о деньгах — только те, что говорит ядро.** «Деньги удержаны» я сначала додумал: у ядра человеческий текст
+  // этого состояния — «Оплата одобрена банком; списание пока не подтверждено» (`declines/registry.ts`,
+  // `SETTLEMENT_PENDING`), а об удержании у источника сказано про предел поручения, не про деньги плательщика.
+  // Сильнее прочитанного приложение не говорит — инвариант 6 (замечание № 3 ревью к `Г5.2д`).
+  AUTHORIZED: p("оплата одобрена банком, списание пока не подтверждено", "authorized by the bank, the debit is not confirmed yet"),
+  DECLINED: p("оплата отклонена", "the payment was declined"),
+  CONFIRMATION_REQUIRED: p("нужно подтверждение человека", "the person's confirmation is required"),
+  SETTLED: p("списание подтверждено", "the debit is confirmed"),
+  // `REVERSED` у источника — два случая (отмена процессингом или истёкшая авторизация), и после него возможен «клиринг
+  // старше реверсала», то есть списание всё же приходит. «Денег не спишут» сказать нельзя.
+  REVERSED: p("авторизация снята: отменена или истекла", "the authorization is off: reversed or expired"),
+  REFUNDED: p("деньги возвращены", "the funds were refunded"),
+} satisfies Readonly<Record<string, Phrase>>;
+
+/** **События Платформы — словами.** Запись `event.handled` называет в `detail` тип события ленты
+ *  (`PLATFORM_EVENT_TYPES` ядра), и зритель читал «Агент обработал событие `mandate.signed`». Нашло это не ревью, а
+ *  выметание сырого, распространённое на строки «подробностей» (`Г5.2д`, замечание № 13): дефект того же семейства,
+ *  исправлен тем же кирпичом. Перечень сверяется с перечнем ядра обеими сторонами. */
+export const EVENT_WORDS = {
+  // Слова — **названия сообщения**, а не утверждения о случившемся: запись `event.handled` ядро пишет, приняв событие
+  // ленты, **до всякого чтения** у Платформы. «Списание подтверждено» здесь было бы итогом по событию потока — ровно
+  // то, что запрещают инвариант 6 (П31) и правило 4 контракта К-Б (блокер ревью к `Г5.2д`). Итог теми же словами
+  // говорит только строка прочитанного — `OPERATION_STATE_WORDS`, она ставится после `GET` ядра.
+  "mandate.signed": p("о подписи поручения клиентом", "about the client signing the mandate"),
+  "mandate.rejected": p("об отказе клиента подписать поручение", "about the client refusing to sign the mandate"),
+  "mandate.revoked": p("об отзыве поручения", "about the mandate being revoked"),
+  "mandate.exhausted": p("об исчерпании предела поручения", "about the mandate's limit being exhausted"),
+  "confirmation.required": p("о запросе подтверждения человеку", "about a confirmation requested from the person"),
+  "confirmation.approved": p("о подтверждении человеком", "about the person's confirmation"),
+  "confirmation.rejected": p("об отказе человека", "about the person's refusal"),
+  "confirmation.expired": p("об истечении срока подтверждения", "about the confirmation window running out"),
+  "operation.authorized": p("об одобрении оплаты", "about the payment authorization"),
+  "operation.declined": p("об отклонении оплаты", "about the payment decline"),
+  "operation.settled": p("о подтверждении списания", "about the debit confirmation"),
+  "operation.refunded": p("о возврате денег", "about a refund"),
+  "agent.key_revoked": p("об отзыве ключа агента", "about the agent's key being revoked"),
+  "agent.suspended": p("о приостановлении агента", "about the agent being suspended"),
+  "agent.reinstated": p("о снятии приостановления агента", "about the agent's suspension being lifted"),
+  "dispute.updated": p("об изменении по спору", "about a dispute update"),
+} satisfies Readonly<Record<string, Phrase>>;
+
+/** **Состояния подтверждения — словами.** Та же запись-состояние, что `purchase.stage` и `operation.status`: `detail`
+ *  записи `confirmation.status` это `Confirmation["status"]` ядра. Зритель читал машинное `PENDING` (блокер ревью к
+ *  `Г5.2д`: строки уровня «подробности» он открывает переключателем, путь до него тот же). Перечень сверяется с типом
+ *  ядра обеими сторонами в тесте. */
+export const CONFIRMATION_STATE_WORDS = {
+  PENDING: p("человек ещё не ответил", "the person has not answered yet"),
+  APPROVED: p("человек подтвердил", "the person confirmed"),
+  REJECTED: p("человек отказал", "the person refused"),
+  EXPIRED: p("срок ответа истёк", "the time to answer ran out"),
+} satisfies Readonly<Record<string, Phrase>>;
+
 export const CODE_WORDS: Readonly<Record<string, Phrase>> = {
   // ответы витрины и итоги операции
   PAID: p("заказ оплачен", "order paid"),
@@ -376,6 +501,90 @@ export const SCREEN = {
   "diag.failed": p("реестры диагностики не получены — коды без расшифровки", "diagnostic registries unavailable — codes without explanation"),
 } as const;
 
+/**
+ * Рассказ зрителю о случае прогона (Г5.2): заголовок случая, существенный момент и названные **отсутствия**.
+ *
+ * Ход событий здесь не живёт: он берётся словами самих шагов ленты (`storyOf` в `story.ts`) — иначе рассказ разошёлся
+ * бы с лентой. В словаре только то, чего на ленте нет и быть не может: «чего не случилось» шагом не бывает, а зрителю
+ * сказать это надо, потому что пустое место читается как «всё в порядке».
+ *
+ * Слова подобраны так, чтобы ни одно не утверждало больше измеренного: «итога нет» — это отсутствие итога, а не
+ * «не оплачено» (инвариант 6: «оплачено» и «не оплачено» бывают только по прочитанному у Платформы).
+ */
+export const STORY = {
+  // Заголовок говорит о том, что приложение **измерило** (оплата начата, итога нет), и только потом называет случай
+  // словом владельца. «Деньги удержаны» заголовок не утверждает: удержание держит Платформа, приложение его не читало
+  // (блокер № 3 ревью подагента 08.12; инвариант 6).
+  // **Время в словах — момент остановки, а не «сейчас».** Ядро читает операцию у Платформы и после остановки покупки
+  // (слушатель ленты у него общий), поэтому прочитанный итог может лечь в ленту позже слова остановки. Слова в
+  // настоящем времени («итог ядру неизвестен») утверждали бы тогда о знании ядра то, чего приложение по ленте не
+  // проверяло, — блокер № 1 седьмого ревью. Рассказ говорит про момент, на котором ядро остановилось; прочитанную
+  // ядром строку зритель видит в ходе событий там, где её можно отнести к прогону (`READ_RECORD` и `runIdsOf` в
+  // `story.ts`). Обещать её словами нельзя: в случае «повисший резерв» поздняя запись чтения прогону не приписывается,
+  // и обещание было бы невыполнимым (блокер № 1 девятого ревью).
+  "reserve_hanging.title": p(
+    "На остановке покупки итог оплаты подтверждён не был — деньги могли уйти, и ядро этого не знало",
+    "At the moment the purchase stopped the payment outcome was not confirmed — the money may have gone, and the core did not know",
+  ),
+  "reserve_hanging.moment": p(
+    "Существенный момент: оплата начата, а на остановке итог по ней подтверждён не был — и система не догадывается. " +
+      "Пока итог не прочитан у Платформы, агент не объявляет покупку ни оплаченной, ни неоплаченной, бюджет поручения " +
+      "сам не считает и отмену не посылает: догадка здесь была бы решением за Платформу.",
+    "The essential moment: the payment was started, and when the purchase stopped its outcome was not confirmed — and " +
+      "the system does not guess. Until the outcome is read at the Platform, the agent calls the purchase neither paid " +
+      "nor unpaid, does not compute the mandate budget itself and sends no cancellation: guessing here would mean " +
+      "deciding for the Platform.",
+  ),
+  "reserve_hanging.no_outcome": p(
+    "на остановке итог оплаты ядру известен не был — ни «оплачено», ни «отклонено»: итога нет, а не ответ отрицательный",
+    "at the stop the payment outcome was not known to the core — neither paid nor declined: there is no outcome, not a negative one",
+  ),
+  "reserve_hanging.no_budget_back": p(
+    "возврата или исчерпания поручения по ленте не видно — а остаток бюджета приложение само не считает",
+    "no refund and no mandate exhaustion are visible on the feed — and the app does not compute the budget left itself",
+  ),
+  "reserve_hanging.no_guess": p(
+    "и ничего не додумано: отмены агент не посылал — он ждёт итога от Платформы и показывает человеку то, что знает",
+    "and nothing was inferred: the agent sent no cancellation — it waits for the Platform outcome and shows the human what it knows",
+  ),
+
+  // Второй случай (`Г5.2в`, блокер № 2 пятого ревью). Отличие от первого — **измеренное**: ядро записало состояние
+  // `SETTLING` по этой покупке до остановки, то есть операцию у Платформы оно **прочитало**.
+  //
+  // Чего эти слова не говорят, и почему. «Деньги зарезервированы» стояло здесь ровно один заход: ядро переходит к
+  // расчёту при любом из прочитанных `AUTHORIZED`, `SETTLED`, `REFUNDED` (`purchase.ts` — `#judge`), а это три разных
+  // состояния денег: удержаны, списаны, возвращены. Приложение же состояния денег не читало вовсе (инвариант 6), и
+  // называть одно из трёх было бы догадкой — блокер № 2 шестого ревью. Поэтому говорится то, что измерено: ядро
+  // прочитало операцию и остановило покупку, а итога оплаты не подтвердило. **Что именно** прочитано, зритель видит
+  // строкой ленты и в мониторе — рассказ её не пересказывает своими словами.
+  "settlement_unknown.title": p(
+    "Ядро прочитало операцию у Платформы и остановило покупку: итог оплаты на остановке всё равно не был подтверждён",
+    "The core read the operation at the Platform and stopped the purchase: at the stop the payment outcome was still not confirmed",
+  ),
+  "settlement_unknown.moment": p(
+    "Существенный момент: ответ Платформы по операции ядро получило — и итога всё равно не объявило. Что именно " +
+      "прочитано, видно строкой в ходе событий; а подтверждения итога оплаты на остановке у ядра не было, и оно не " +
+      "достраивает его из прочитанного. Поэтому ни «оплачено», ни «отклонено» зритель здесь не увидит: агент " +
+      "показывает человеку то, что знает, и ждёт итога от Платформы.",
+    "The essential moment: the core did get the Platform's answer about the operation — and still declared no outcome. " +
+      "What exactly was read is visible as a line in the events; but at the stop the core had no confirmation of the " +
+      "payment outcome, and it does not complete one out of what it read. So neither “paid” nor “declined” appears " +
+      "here: the agent shows the human what it knows and waits for the outcome from the Platform.",
+  ),
+  "settlement_unknown.no_outcome": p(
+    "подтверждённого итога оплаты на остановке не было — ни «оплачено», ни «отклонено», хотя ответ по операции ядро читало",
+    "at the stop there was no confirmed payment outcome — neither paid nor declined, although the core did read an answer about the operation",
+  ),
+  "settlement_unknown.no_money_state": p(
+    "и состояния денег рассказ не называет: удержаны они, списаны или возвращены — это у Платформы, приложение не читало",
+    "and the story does not name the state of the money: held, debited or refunded — that is at the Platform, the app did not read it",
+  ),
+  "settlement_unknown.no_guess": p(
+    "и ничего не додумано: отмены агент не посылал, остаток бюджета приложение само не считает",
+    "and nothing was inferred: the agent sent no cancellation and the app does not compute the budget left itself",
+  ),
+} as const;
+
 /** Подписи экрана «Контроль» и выгрузки для акта ACC-1 (К2.3б). */
 export const CONTROL = {
   title: p("Контроль", "Control"),
@@ -438,6 +647,11 @@ export const CONTROL = {
   "export.title": p("Акт ACC-1 — прогоны сюжетов приёмки демо-стенда", "ACC-1 record — demo stand acceptance scenario runs"),
   "export.none": p("нет", "none"),
   "export.no_verdict": p("не поставлен", "not set"),
+  // Подписи блока рассказа (Г5.2): сами слова случая приходят готовыми парами в `story`, экран своих не придумывает — в
+  // словаре экрана только заголовки трёх частей.
+  "story.events": p("Ход событий", "Course of events"),
+  "story.moment": p("Существенный момент", "The essential moment"),
+  "story.absent": p("Чего не было", "What did not happen"),
   "status.connecting": p("подключение…", "connecting…"),
   "status.open": p("лента подключена", "feed connected"),
   "status.lost": p("связь с сервером стенда потеряна — переподключение…", "the stand server connection was lost — reconnecting…"),

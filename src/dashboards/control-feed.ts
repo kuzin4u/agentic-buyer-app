@@ -15,6 +15,7 @@ import type { FeedEvent, InterpretFeed } from "./feed.js";
 import type { Interpretation } from "./interpret.js";
 import type { Texts } from "./passports.js";
 import { CONTROL } from "./phrases.js";
+import { storyOf, type Story } from "./story.js";
 import type { WireLang } from "./wire.js";
 
 export type Decision = "accepted" | "rejected";
@@ -49,6 +50,10 @@ export interface RunView {
   readonly fault?: FaultRun;
   /** Прогон при эмуляторе клиента «Авто» (П5 п. 3, Р-1507): пометка в акте ACC-1; на экране — П-11.5 (Р-1512). */
   readonly clientAuto?: true;
+  /** Случай для показа зрителю (Г5.2): ход событий словами ленты и существенный момент. Появляется по **слову ядра** об
+   *  остановке с неподтверждённым итогом (`storyOf`); срок прогона в условие не входит — пока ядро не сказало, случая
+   *  нет, а сказало — срок вышел у него (находка № 9 пятого ревью: комментарий описывал снятое условие). */
+  readonly story?: Story;
 }
 
 /** `epoch` — поколение ленты: новое при создании и при перезапуске источника (номера seq начинаются заново). Экран шлёт
@@ -101,7 +106,10 @@ export function createControlFeed(feed: InterpretFeed, o: ControlFeedOptions): C
       const prevDeadline = i > 0 ? deadlines[i - 1] : undefined;
       const v = verdicts.get(r.startSeq);
       const fault = faultOf(r);
+      const closed = now.getTime() >= deadline;
+      const story = storyOf(r.items);
       return {
+        ...(story && { story }),
         ...(fault && { fault }),
         ...(r.clientAuto && { clientAuto: true as const }),
         key: r.startSeq,
@@ -109,7 +117,7 @@ export function createControlFeed(feed: InterpretFeed, o: ControlFeedOptions): C
         ...(r.passport && { no: r.passport.no, title: r.passport.title }),
         startedAt: r.startedAt.toISOString(),
         ...(results[i] && { result: results[i] }),
-        closed: now.getTime() >= deadline,
+        closed,
         early: { next: next !== undefined && next.startedAt.getTime() < deadline, prev: prevDeadline !== undefined && r.startedAt.getTime() < prevDeadline },
         ...(v && { verdict: v }),
       };

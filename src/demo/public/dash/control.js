@@ -24,6 +24,9 @@
     return e;
   };
 
+  // Пара ru/en с сервера на языке экрана; не пара — пусто, а не «[object Object]».
+  const txt = (t) => (t && typeof t === "object" && typeof t[lang] === "string" ? t[lang] : "");
+
   const time = (iso) => {
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleTimeString(lang === "ru" ? "ru-RU" : "en-GB");
@@ -78,7 +81,41 @@
       .catch(() => d.appendChild(el("div", label("verdict.failed"), "early")));
   }
 
+  // Рассказ зрителю о случае прогона (Г5.2): заголовок, ход событий словами ленты, существенный момент и названные
+  // отсутствия. Все слова приходят с сервера готовыми парами ru/en — экран их только показывает (textContent, инвариант 4)
+  // и своих не придумывает; если случая нет, блока нет вовсе.
+  function storyBlock(v) {
+    const st = v.story && typeof v.story === "object" ? v.story : null;
+    if (!st) return null;
+    const box2 = el("section", undefined, "story");
+    box2.dataset.case = String(st.case || "");
+    box2.appendChild(el("h3", txt(st.title), "story-title"));
+    const part = (key, items, cls) => {
+      if (!items || items.length === 0) return;
+      box2.appendChild(el("div", label(key), "story-head"));
+      const ul = el("ul", undefined, cls);
+      for (const x of items) ul.appendChild(el("li", txt(x)));
+      box2.appendChild(ul);
+    };
+    part("story.events", st.events, "story-events");
+    // Существенный момент — выделенной строкой, а не пунктом перечня: зритель должен увидеть именно его.
+    box2.appendChild(el("div", label("story.moment"), "story-head"));
+    box2.appendChild(el("p", txt(st.moment), "story-moment"));
+    part("story.absent", st.absent, "story-absent");
+    return box2;
+  }
+
+  // Карточка прогона: тело по виду прогона, затем рассказ (одна точка вставки на все ветви — иначе ветвь без паспорта
+  // теряла бы блок молча) и, если прогон судится паспортом, блок вердикта.
   function runCard(v) {
+    const card = runBody(v);
+    const story = storyBlock(v);
+    if (story) card.appendChild(story);
+    if (v.result) card.appendChild(verdictBlock(v));
+    return card;
+  }
+
+  function runBody(v) {
     const card = el("section", undefined, "run");
     card.dataset.key = String(v.key);
     const head = el("h2", undefined, "run-head");
@@ -118,7 +155,6 @@
       list.appendChild(li);
     }
     if (list.children.length > 0) card.appendChild(list);
-    card.appendChild(verdictBlock(v));
     return card;
   }
 

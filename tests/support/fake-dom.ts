@@ -5,7 +5,10 @@
 // события с всплытием, activeElement и focus(), CustomEvent. Переиспользуется в П-4 и П-5.
 //
 // Ограничения (ревью П-2.1а № 4, № 10) — чтобы тест не был ложно-зелёным:
-//  - неподдержанный селектор (`#id`, пробел и `>`, `+`, `~`, псевдоклассы кроме `:not(…)`) — ошибка, а не совпадение;
+//  - неподдержанный селектор (`>`, `+`, `~`, псевдоклассы кроме `:not(…)`) — ошибка, а не совпадение, и ошибка
+//    **безусловная**: в селекторе потомка все части проверяются до обхода, а не по ходу поиска, иначе `a + b` молчал бы
+//    при ненайденном левом звене (кирпич Г5.1а). `#id` поддержан как простой селектор; пробел (потомок) — только в
+//    `querySelector(All)`, в `matches` он по-прежнему ошибка;
 //  - событие со снятого с дерева узла до `document` не всплывает (как в браузере); путь всплытия — до вызова слушателей;
 //  - `hidden` и запись `textContent` не сбрасывают `activeElement`; `removeChild` чужого узла не бросает ошибку;
 //  - разбор HTML — только своей разметки (escapeHtml, атрибуты в двойных кавычках); текст смешанного содержимого
@@ -194,6 +197,27 @@ export class FakeElement {
     this.children.push(c);
     return c;
   }
+  /** Вставка перед узлом; `before` — null или не свой ребёнок — в конец (как в браузере для null). Нужна скриптам,
+   *  которые кладут новое сверху (`monitor.js`: последняя строка журнала — первой). */
+  insertBefore<T extends FakeElement>(c: T, before: FakeElement | null): T {
+    if (c.tagName === "#FRAGMENT") {
+      for (const x of [...c.children]) this.insertBefore(x, before);
+      c.children.length = 0;
+      return c;
+    }
+    c.parentNode?.removeChild(c);
+    c.parentNode = this;
+    const i = before ? this.children.indexOf(before) : -1;
+    if (i >= 0) this.children.splice(i, 0, c);
+    else this.children.push(c);
+    return c;
+  }
+  get lastChild(): FakeElement | null {
+    return this.children[this.children.length - 1] ?? null;
+  }
+  get childElementCount(): number {
+    return this.children.length;
+  }
   removeChild<T extends FakeElement>(c: T): T {
     const i = this.children.indexOf(c);
     if (i >= 0) this.children.splice(i, 1);
@@ -215,6 +239,17 @@ export class FakeElement {
     return null;
   }
   querySelectorAll(selector: string): FakeElement[] {
+    // Потомок (`#monitor tbody`, `.card dd`): части разбираются слева направо — совпавшие узлы становятся корнями поиска
+    // следующей части. Перечисление через запятую — как было, по частям. Прочие сочетания (`>`, `+`, `~`) не поддержаны.
+    if (/\s/.test(selector.replace(/\[[^\]]*\]/g, "[]").replace(/:not\([^)]*\)/g, "")) && !selector.includes(",")) {
+      // Все части проходят `supported()` **до** обхода, одним проходом по `parts`. Проверка «по ходу» делала строгость
+      // условной: как только промежуточный набор узлов опустел, `flatMap` дальше не зовёт никого, и часть с `+` или `~`
+      // не проверялась вовсе — `a + b` молча давал `null` (ревью 08.12 #issuecomment-7511600563, кирпич Г5.1а).
+      const parts = selector.trim().split(/\s+/).map((p) => supported(p));
+      let roots: FakeElement[] = [this];
+      for (const p of parts) roots = [...new Set(roots.flatMap((r) => r.querySelectorAll(p)))];
+      return roots;
+    }
     const out: FakeElement[] = [];
     const walk = (n: FakeElement) => {
       for (const c of n.children) {
@@ -259,20 +294,25 @@ export class FakeElement {
 const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
 const camel = (s: string) => s.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
 
-/** Неподдержанное — ошибка, а не молчаливое совпадение (ревью П-2.1а № 4). */
+/** Неподдержанное — ошибка, а не молчаливое совпадение (ревью П-2.1а № 4). `#id` поддержан как простой селектор, потомок
+ *  (`#monitor tbody`) — только в `querySelectorAll`, который разбирает его сам; в `matches` пробел по-прежнему ошибка:
+ *  принадлежность предку по одному узлу не проверяется. */
 function supported(sel: string): string {
   const bare = sel.replace(/\[[^\]]*\]/g, "[]").replace(/:not\([^)]*\)/g, "");
-  if (sel === "" || /[#>+~:\s]/.test(bare)) throw new Error(`подмена DOM: селектор не поддержан — «${sel}»`);
+  if (sel === "" || /[>+~:\s]/.test(bare)) throw new Error(`подмена DOM: селектор не поддержан — «${sel}»`);
   return sel;
 }
 
-/** Простой селектор: тег, .класс, [атрибут], [атрибут='значение'], :not(простой). */
+/** Простой селектор: тег, #номер, .класс, [атрибут], [атрибут='значение'], :not(простой). */
 function matchSimple(el: FakeElement, sel: string): boolean {
   let rest = sel;
   const nots: string[] = [];
   rest = rest.replace(/:not\(([^)]*)\)/g, (_m, inner: string) => (nots.push(inner), ""));
+  const ids: string[] = [];
+  rest = rest.replace(/#([a-zA-Z0-9_-]+)/g, (_m, id: string) => (ids.push(id), ""));
   const tag = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(rest)?.[0];
   if (tag && el.tagName !== tag.toUpperCase()) return false;
+  for (const id of ids) if (el.attributes.get("id") !== id) return false;
   for (const m of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) if (!el.classList.contains(m[1]!)) return false;
   for (const m of rest.matchAll(/\[([a-zA-Z0-9_-]+)(?:=['"]?([^'"\]]*)['"]?)?\]/g)) {
     const v = el.attributes.get(m[1]!);
@@ -298,6 +338,13 @@ export class FakeDocument {
   }
   createDocumentFragment(): FakeElement {
     return new FakeElement("#fragment", this);
+  }
+  /** Текстовый узел: безымянный узел, чей текст — его содержимое. Нужен скриптам, которые строят строку из частей
+   *  (`monitor.js`: подстановки в текст шага): в браузере это `Text`, здесь — узел `#text` без тега и атрибутов. */
+  createTextNode(text: string): FakeElement {
+    const el = new FakeElement("#text", this);
+    el.textContent = text;
+    return el;
   }
   contains(x: FakeElement): boolean {
     return this.documentElement.contains(x);

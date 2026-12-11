@@ -286,6 +286,17 @@ test("строка «что сделано» есть у каждого сост
   for (const state of PURCHASE_STATES) for (const lang of UI_LANGS) expect(DONE_TEXT[state][lang]).toBeTruthy();
 });
 
+test("ни одно состояние до прочитанного итога не говорит человеку, что оплата прошла (инвариант 6, Г5.2ж)", () => {
+  // Было: `SETTLING` — «Оплата прошла, ждём итога расчёта», то есть утверждение об итоге, которого приложение у
+  // Платформы не читало; в английской строке того же состояния стояло верное «authorised». Расходились языки, и не
+  // ловил этого никто (находка № 11 ревью к `Г5.2д`). Состояние `DONE` — единственное, где итог уже получен, но и оно
+  // говорит о завершении покупки, а не о списании: сумму и факт списания человек читает в приложении банка.
+  const paid = { ru: /оплата прошла|оплачено|списано/i, en: /payment went through|paid|debited/i };
+  for (const state of PURCHASE_STATES)
+    for (const lang of UI_LANGS)
+      expect(DONE_TEXT[state][lang], `${state}/${lang}: ${DONE_TEXT[state][lang]}`).not.toMatch(paid[lang]);
+});
+
 test("шаг экрана — по таблице КТ-0, включая развилку Р-1641", () => {
   expect(STEP_OF_STATE.CART_PENDING).toBe("U4");
   expect(STEP_OF_STATE.CART_ACTIVE).toBe("U5");

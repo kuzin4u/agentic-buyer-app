@@ -17,12 +17,16 @@ import {
   acc1MdTitle,
   acc1Rows,
   acc1Unlinked,
+  ARMED_BY_PREFIX,
+  ARMED_NOT_APPLICABLE,
   KNOWN_NOTES,
   UTF8_BOM,
   type Acc1Record,
   type KnownNote,
 } from "../../src/pult/acc1.js";
 import { UI_SIGNED_BY } from "../../src/contract/ui-v1/common.js";
+import { BY_UNKNOWN, BY_WORDS } from "../../src/dashboards/phrases.js";
+import { STAND_TEST_KIND_LABEL } from "../../src/dashboards/stand-tests.js";
 import { REACTION_BY } from "../../src/demo/pult-act.js";
 import { PULT_ACTIONS } from "../../src/pult/actions.js";
 import { PULT } from "../../src/pult/phrases.js";
@@ -213,18 +217,71 @@ describe("К2: строки акта ACC-1", () => {
     for (const k of Object.keys(probe)) expect(TEST_CODES as readonly string[]).toContain(k);
     expect(row(acc1Rows(withRows({ "Н-04": { agree: "no" } }), [], { known: probe }), "Н-04").note.ru).toBe("причина");
   });
-  it("пометки в выгрузке: «Авто» (П5 п. 3) и «нарушитель (ПР) — драйвер приложения» (П7 п. 4) — в Markdown и CSV (ревью К2 № 5)", () => {
-    const t = withRows({ "П-01": { auto: true }, "Н-07": { driver: "marked", run: "run.fault Н-07" } });
+  it("пометки в выгрузке: «Авто» (П5 п. 3), «нарушитель (ПР) — драйвер приложения» (П7 п. 4) и провенанс взвода (П26) — в Markdown и CSV (ревью К2 № 5)", () => {
+    // Провенанс взвода — у **каждой** строки: взвёл прогон (Н-11), взвод без пометки «кто» (Н-12), взвода не было (все
+    // прочие). Слова берутся у источника (`BY_WORDS`, `BY_UNKNOWN`, `ARMED_NOT_APPLICABLE`), а не пишутся руками:
+    // копия литералом разошлась бы со словарём монитора и «Контроля» молча (Р-1723, Р-1730).
+    const t = withRows({
+      "П-01": { auto: true },
+      "Н-07": { driver: "marked", run: "run.fault Н-07" },
+      "Н-11": { armed: { kind: "route", by: "test" }, run: "stand_fault.armed Н-11" },
+      "Н-12": { armed: { kind: "route" }, run: "stand_fault.armed Н-12" },
+      "Н-05": { armed: { kind: "driver" }, run: "run.fault Н-05" },
+    });
     for (const lang of ["ru", "en"] as const) {
+      const none = ARMED_NOT_APPLICABLE[lang];
       const csv = parseCsv(acc1Csv(t, lang));
-      const p01 = csv.find((r) => r[0] === "П-01")!;
-      const n07 = csv.find((r) => r[0] === "Н-07")!;
-      expect(p01[6]).toBe(lang === "ru" ? "эмулятор клиента: авто" : "client emulator: auto");
-      expect(n07[6]).toBe(lang === "ru" ? "нарушитель (ПР) — драйвер приложения" : "violator (ПР) — app driver");
-      expect(csv.find((r) => r[0] === "П-02")![6]).toBe("");
+      const cell = (test: string) => csv.find((r) => r[0] === test)![6];
+      expect(cell("П-01")).toBe(`${lang === "ru" ? "эмулятор клиента: авто" : "client emulator: auto"}; ${none}`);
+      expect(cell("Н-07")).toBe(`${lang === "ru" ? "нарушитель (ПР) — драйвер приложения" : "violator (ПР) — app driver"}; ${none}`);
+      // Строка без своих пометок — не пустая ячейка: провенанс взвода назван словами и там.
+      expect(cell("П-02")).toBe(none);
+      // Приставка — из источника (`ARMED_BY_PREFIX`), а не написана руками: иначе правка её в одном языке не покраснела бы.
+      const armed = (who: string) => `${ARMED_BY_PREFIX[lang]} ${who}`;
+      expect(cell("Н-11")).toBe(armed(BY_WORDS.test![lang]));
+      expect(cell("Н-12")).toBe(armed(BY_UNKNOWN[lang]));
+      // Взвёл драйвер «ПР» — слова вида строки, а не третье значение `by`.
+      expect(cell("Н-05")).toBe(armed(STAND_TEST_KIND_LABEL.violator[lang]));
       const md = acc1Markdown(t, lang).split("\n");
-      expect(md.find((l) => l.startsWith("| П-01 "))).toContain(lang === "ru" ? "эмулятор клиента<span>:</span> авто" : "client emulator<span>:</span> auto");
-      expect(md.find((l) => l.startsWith("| Н-07 "))).toContain(lang === "ru" ? "нарушитель (ПР)" : "violator (ПР)");
+      const mdRow = (test: string) => md.find((l) => l.startsWith(`| ${test} `))!;
+      expect(mdRow("П-01")).toContain(lang === "ru" ? "эмулятор клиента<span>:</span> авто" : "client emulator<span>:</span> auto");
+      expect(mdRow("Н-07")).toContain(lang === "ru" ? "нарушитель (ПР)" : "violator (ПР)");
+      expect(mdRow("П-01")).toContain(acc1MdCell(none));
+      expect(mdRow("Н-11")).toContain(acc1MdCell(BY_WORDS.test![lang]));
+      expect(mdRow("Н-12")).toContain(acc1MdCell(BY_UNKNOWN[lang]));
+    }
+  });
+
+  it("провенанс взвода — поле каждой строки акта, пустым не бывает, и четыре его состояния различимы (П26)", () => {
+    const longAlien = "x".repeat(80);
+    const t = withRows({
+      "Н-11": { armed: { kind: "route", by: "operator" } },
+      "Н-12": { armed: { kind: "route" } },
+      "Н-04": { armed: { kind: "route", by: longAlien } },
+      "Н-05": { armed: { kind: "driver" } },
+    });
+    const rs = acc1Rows(t);
+    for (const r of rs) {
+      for (const lang of ["ru", "en"] as const) expect(r.armedBy[lang], `${r.test} / ${lang}`).not.toBe("");
+    }
+    for (const lang of ["ru", "en"] as const) {
+      expect(row(rs, "Н-11").armedBy[lang]).toBe(`${ARMED_BY_PREFIX[lang]} ${BY_WORDS.operator![lang]}`);
+      // Взвод был, пометки «кто» нет — названный пробел, а **не** «человеком»: иначе подмена читалась бы как норма.
+      expect(row(rs, "Н-12").armedBy[lang]).toBe(`${ARMED_BY_PREFIX[lang]} ${BY_UNKNOWN[lang]}`);
+      expect(row(rs, "Н-12").armedBy[lang]).not.toContain(BY_WORDS.operator![lang]);
+      // Взвёл драйвер «ПР»: слова вида строки, и это не значение `by` — маршрут такого значения не принимает.
+      expect(row(rs, "Н-05").armedBy[lang]).toBe(`${ARMED_BY_PREFIX[lang]} ${STAND_TEST_KIND_LABEL.violator[lang]}`);
+      // Взвода в окне строки нет — так и написано; это не то же самое, что пробел в признаке.
+      expect(row(rs, "П-01").armedBy[lang]).toBe(ARMED_NOT_APPLICABLE[lang]);
+      expect(ARMED_NOT_APPLICABLE[lang]).not.toBe(BY_UNKNOWN[lang]);
+      // Значение не из перечня названо **незнакомым**, а не выведено как законное «кто», и обрезано по длине:
+      // значение приходит со шины (инвариант 1 — в акте только идентификаторы, коды и подписи).
+      const al = row(rs, "Н-04").armedBy[lang];
+      expect(al).not.toContain(BY_WORDS.operator![lang]);
+      expect(al).toContain("…");
+      expect(al.length, al).toBeLessThan(longAlien.length);
+      expect(al).toContain("x".repeat(32));
+      expect(al).not.toContain("x".repeat(33));
     }
   });
 });

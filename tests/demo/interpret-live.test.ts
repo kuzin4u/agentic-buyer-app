@@ -54,14 +54,19 @@ describe("интерпретатор на пяти сюжетах приёмки
     expect(k.some((r) => r.actor === "client")).toBe(true);
   });
 
-  it("сюжет 2: сигнал A5 — конфликт у продавца; ошибка витрины — сбой у продавца; итог «оплачено» — по событию Платформы, С-27", () => {
+  it("сюжет 2: сигнал A5 — конфликт у продавца; ошибка витрины — сбой у продавца; итог — событием Платформы, С-27", () => {
     const k = key(2);
     expect(k.find((r) => r.who?.code === "A5_PRICE_MISMATCH")).toMatchObject({ kind: "conflict", stage: "search", who: { side: ["merchant"], verdict: "expected" } });
     expect(k.find((r) => r.who?.code === "REQUIRED")).toMatchObject({ kind: "error", who: { side: ["merchant"], verdict: "failure" } });
     expect(k.find((r) => r.stage === "cart" && r.situation === "С-25" && r.actor === "client")).toBeDefined();
-    const paid = k.filter((r) => /оплачено/i.test(r.phrase.ru));
-    expect(paid).toHaveLength(1);
-    expect(paid[0]).toMatchObject({ stream: "monitor", actor: "platform", stage: "outcome", kind: "norm", situation: "С-27" });
+    // Итог сюжета виден строкой события Платформы, но **словом «оплачено» она его не объявляет**: событие потока —
+    // сигнал, итог ядро читает у Платформы (инвариант 6 в редакции П31; блокер ревью к `Г5.2д`). Прежде здесь
+    // проверялось обратное — что ровно одна ключевая строка говорит «оплачено», — и проверка узаконивала дефект.
+    const outcome = k.find((r) => r.stream === "monitor" && r.actor === "platform" && r.stage === "outcome");
+    expect(outcome, "строки события итога на ленте нет").toBeDefined();
+    expect(outcome).toMatchObject({ kind: "norm", situation: "С-27" });
+    expect(outcome!.phrase.ru, "событие названо итогом, а не сообщением").toMatch(/пришло событие/);
+    expect(k.filter((r) => /оплачено/i.test(r.phrase.ru)), "ключевая строка объявила итог словом «оплачено»").toHaveLength(0);
     expect(k.find((r) => r.actor === "merchant")).toMatchObject({ emulated: true, kind: "norm" });
   });
 
@@ -80,7 +85,9 @@ describe("интерпретатор на пяти сюжетах приёмки
     expect(conf.length).toBeGreaterThan(0);
     expect(conf.every((r) => r.kind === "norm")).toBe(true);
     expect(conf.some((r) => r.actor === "client" && r.stream === "monitor")).toBe(true);
-    expect(k.filter((r) => /оплачено/i.test(r.phrase.ru))).toHaveLength(1);
+    // Итог — строкой события Платформы, и снова не словом «оплачено» (инвариант 6 в редакции П31).
+    expect(k.find((r) => r.stream === "monitor" && r.actor === "platform" && r.stage === "outcome"), "строки события итога нет").toBeDefined();
+    expect(k.filter((r) => /оплачено/i.test(r.phrase.ru)), "ключевая строка объявила итог словом «оплачено»").toHaveLength(0);
   });
 
   it("сюжет 5: отзыв — клиентом в банке; агент останавливается сам — конфликт С-28, не фрод; оплаты нет", () => {
@@ -99,12 +106,29 @@ describe("интерпретатор на пяти сюжетах приёмки
         for (const lang of ["ru", "en"] as const) expect(rawInHumanText(r.phrase[lang], lang), `сюжет ${no}, seq ${r.seq}, ${lang}: ${r.phrase[lang]}`).toBeUndefined();
   });
 
+  it("то же — в строках журнала уровня «подробности»: их зритель открывает переключателем (замечание № 13 ревью к Г5.2д)", () => {
+    // Выметание шло **только по ключевым** строкам, а машинные состояния жили в строках `detail` — поэтому ни один
+    // тест не поймал ни `purchase.stage` с `SETTLING`, ни `confirmation.status` с `PENDING`. Теперь краснеет само.
+    const seen: string[] = [];
+    for (const [no, list] of runs)
+      for (const r of list.filter((x) => x.stream === "console" && x.level === "detail")) {
+        seen.push(r.ref);
+        for (const lang of ["ru", "en"] as const) expect(rawInHumanText(r.phrase[lang], lang), `сюжет ${no}, seq ${r.seq}, ${lang}: ${r.phrase[lang]}`).toBeUndefined();
+      }
+    expect(seen.length, "проверка пуста: строк журнала уровня «подробности» на ленте нет").toBeGreaterThan(0);
+    expect(seen, "проверка не задевает записи состояний — ровно то, что скрывало дефект").toContain("purchase.stage");
+  });
+
   it("К1.4а, инвариант 6: «оплач…» / «paid» — только у события Платформы и в ответе витрины с оговоркой «слова продавца» (ревью К1.4а № 3)", () => {
     for (const [no, list] of runs)
       for (const r of list) {
         const shopReply = r.stream === "scenario" && /слова продавца/.test(r.phrase.ru) && /merchant's words/.test(r.phrase.en);
-        const platform = r.stream === "monitor" && r.actor === "platform" && r.stage === "outcome";
-        if (/оплач/i.test(r.phrase.ru) || /\bpaid\b/i.test(r.phrase.en)) expect(shopReply || platform, `сюжет ${no}, seq ${r.seq}: ${r.phrase.ru}`).toBe(true);
+        // **Белый список сужен до прочитанного.** Он разрешал любую строку монитора от Платформы в разделе «Итог» —
+        // и этим узаконивал ровно тот дефект, который нашло ревью к `Г5.2д`: строку события `operation.authorized`
+        // со словом «оплачено». Событие потока — сигнал (инвариант 6 в редакции П31, правило 4 К-Б), поэтому «оплач…»
+        // допустимо только у записи, которую ядро поставило **после своего чтения** у Платформы.
+        const read = r.stream === "console" && r.ref === "operation.status";
+        if (/оплач/i.test(r.phrase.ru) || /\bpaid\b/i.test(r.phrase.en)) expect(shopReply || read, `сюжет ${no}, seq ${r.seq}: ${r.phrase.ru}`).toBe(true);
       }
   });
 

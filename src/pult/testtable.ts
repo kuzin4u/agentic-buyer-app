@@ -25,7 +25,7 @@
 // «сходится» не влияет. Ситуация теста в прогоне не возникла — «не проверено», «нет» — только при расхождении (Р-1553, П8):
 // У-01…У-03 — ожидание оператора до порога не дошло; У-04 — нажатий оператора по объектам прогона нет.
 import { CLIENT_AUTO_OFF, CLIENT_AUTO_ON, DEFAULT_WAIT_MS, faultOf, runDeadline, splitRuns, type FaultOutcome, type Run } from "../dashboards/control.js";
-import type { Interpretation } from "../dashboards/interpret.js";
+import { ARM_STEP_ROUTE, ARM_STEPS, type Interpretation } from "../dashboards/interpret.js";
 import { NOT_REPRODUCIBLE_LABEL, STAND_TEST_TABLE } from "../dashboards/stand-tests.js";
 import type { Reaction } from "./actions.js";
 import { hasPassport, WAIT_MS, waits, type WaitKind } from "./control.js";
@@ -258,6 +258,17 @@ export interface TestRow {
   readonly run?: string;
   /** Исход прогона драйвера нарушителя «ПР», если строка судится по нему (`run.fault Н-xx`). */
   readonly driver?: FaultOutcome;
+  /** Взвод сбоя стенда «П», **относящийся к окну этой строки** (П26, решение владельца 08.12.2026, 15:23). Поля нет —
+   *  взвода в окне строки нет, и пометка «кто взвёл» к строке **не относится**: так и подписывается, а не «взвода не
+   *  было» (блокер ревью подагента № 4 — у строки с замечанием «все прогоны со взведённым сбоем» акт противоречил бы
+   *  себе). Привязка — только по окну: последний взвод теста вообще переносил бы взвод человека из чужого прогона на
+   *  строку, которую судит драйвер (блокер № 3).
+   *  - `kind: "route"` — взвод с пульта; `by` — кто нажал (`operator`, `test`). `by` нет — взвод **без пометки «кто»**:
+   *    названный пробел, а не «человек»;
+   *  - `kind: "driver"` — взвод **драйвером нарушителя «ПР»** (его шаги `fault.note.armed*`): признака `by` у такого
+   *    взвода нет и быть не может, «кто» здесь — сам драйвер (блокер № 1).
+   *  Признак переносится как есть, словами его делает акт: пульт кодов человеку не показывает (К1.4а). */
+  readonly armed?: { readonly kind: "route"; readonly by?: string } | { readonly kind: "driver" };
   /** Объекты прогона: транзакции, поручения и запросы подтверждения транзакций окна (реакции пульта бывают и на них). */
   readonly objs: readonly string[];
 }
@@ -713,6 +724,8 @@ export function testTable(input: TestTableInput): TestTable {
     let runLabel: string | undefined;
     /** Исход прогона драйвера «ПР» — по нему `firedBy` выбирает ветку (Р-1546); в строке — для акта (К2). */
     let driver: FaultOutcome | undefined;
+    /** Взвод сбоя «П» в окне этой строки (П26): объект есть — взвод в окне был, вид говорит, кто взводил. */
+    let armedProvenance: TestRow["armed"];
     const row = (j: Judged, auto: boolean, objs: readonly string[]): TestRow => ({
       test: spec.test,
       kind: spec.kind,
@@ -723,6 +736,7 @@ export function testTable(input: TestTableInput): TestTable {
       objs,
       ...(runLabel !== undefined && { run: runLabel }),
       ...(driver !== undefined && { driver }),
+      ...(armedProvenance !== undefined && { armed: armedProvenance }),
     });
 
     // Н-10 — «нет случая» по столбцу M: не воспроизводится по инварианту 1 (`stand-tests.ts`; тест сверяет оба перечня).
@@ -740,6 +754,23 @@ export function testTable(input: TestTableInput): TestTable {
         const f = faultOf(fr)!;
         driver = f.outcome;
         runLabel = `run.fault ${spec.test}`;
+        // Взвод, относящийся к **этому** прогону (П26, блокеры ревью подагента № 1 и № 3): либо шаг взвода внутри
+        // прогона — драйвер зовёт `standDemo.arm` сам и ставит `fault.note.armed*`, признака `by` у него нет; либо
+        // взвод человека с пульта, чьё окно взвода накрывает начало прогона (ветка «драйвер идёт по взводу человека»,
+        // П-11.2г). Последний взвод теста вообще здесь брать нельзя: он мог быть из другого, не судящего прогона.
+        const inRun = fr.items.find((x) => x.stream === "scenario" && ARM_STEPS.has(x.ref) && x.test === spec.test);
+        const covering = [...sorted]
+          .reverse()
+          .find(
+            (x) =>
+              x.stream === "scenario" &&
+              x.ref === ARM_STEP_ROUTE &&
+              x.test === spec.test &&
+              x.seq <= fr.startSeq &&
+              (armedSpans.find((s) => s.from === x.seq)?.to ?? Infinity) > fr.startSeq,
+          );
+        const src = inRun ?? covering;
+        if (src !== undefined) armedProvenance = src.ref === ARM_STEP_ROUTE ? { kind: "route", ...(src.by !== undefined && { by: src.by }) } : { kind: "driver" };
         note = join([lit(`${runLabel}:`), f.outcome ? FAULT_OUTCOME_LABEL[f.outcome] : p("идёт", "running"), ...(f.code ? [lit(f.code)] : [])], " ");
         if (f.outcome === "unplayed" || f.outcome === "failed" || f.outcome === undefined) return row({ agree: "unchecked", fact: note }, w.auto, []);
       } else if (armed) {
@@ -748,6 +779,8 @@ export function testTable(input: TestTableInput): TestTable {
         w = win(armed.seq, off, sorted.some((x) => x.seq > armed.seq && x.seq < off && x.stream === "scenario" && x.ref === "client.auto_on") || (run?.clientAuto ?? false));
         runLabel = `stand_fault.armed ${spec.test}`;
         note = lit(runLabel);
+        // Этот взвод и открыл окно строки, то есть к окну относится по построению.
+        armedProvenance = { kind: "route", ...(armed.by !== undefined && { by: armed.by }) };
       }
     } else {
       // П-xx и У-xx — «поломки все выключены» (задание, колонка D): прогон, в окне которого взведён сбой «П», не считается.

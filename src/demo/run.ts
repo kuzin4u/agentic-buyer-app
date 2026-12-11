@@ -7,7 +7,7 @@ import { lastCardMerchant, StandFaults } from "./stand-faults.js";
 import { loadSituationTitles } from "./situations.js";
 import { buildDiagSnapshot } from "./diag.js";
 import { t, type Lang } from "./i18n.js";
-import { DEMO_PRINCIPAL, DemoScenarios, INTENT_CARD, INTENT_CARD_UPK, moreScenarios } from "./scenarios.js";
+import { DemoScenarios, INTENT_CARD, INTENT_CARD_UPK, moreScenarios } from "./scenarios.js";
 import { pultActions } from "./pult-actions.js";
 import { startMonitorServer, type MonitorServer } from "./server.js";
 import { TRAINING_MERCHANTS } from "./shops.js";
@@ -36,7 +36,7 @@ export interface Demo {
   readonly faulty?: FaultyDriver;
   /** Эмулятор клиента «Авто» — только при режиме сбоев (П5); без флага его нет. */
   readonly clientEmulator?: ClientEmulator;
-  /** Взвод и снятие сбоев стенда «П» человеком (П-11.2б) — только при режиме сбоев. */
+  /** Взвод и снятие сбоев стенда «П» (П-11.2б) — только при режиме сбоев; «кто взвёл» обязателен (провенанс взвода). */
   readonly standFaults?: StandFaults;
   readonly monitor: MonitorServer;
   close(): Promise<void>;
@@ -98,7 +98,7 @@ export async function startDemo(o: DemoOptions = {}): Promise<Demo> {
       ? new ClientEmulator({ issuer: stand.stand.issuer, answerCart: (agree) => sc.answerCart(agree), subscribe: (fn) => b.subscribe(fn), emit: (s) => b.scenario(s) })
       : undefined;
     emulator = clientEmulator;
-    // Сбои стенда «П» человеком (П-11.2б): только при режиме сбоев; витрина по умолчанию — карточка идущего прогона (В8).
+    // Сбои стенда «П» (П-11.2б): только при режиме сбоев; витрина по умолчанию — карточка идущего прогона (В8).
     const standFaults =
       stand.faults && stand.stand.demo
         ? new StandFaults({
@@ -122,7 +122,7 @@ export async function startDemo(o: DemoOptions = {}): Promise<Demo> {
       // Карточка сюжета 10 — с тем же сроком, что у сюжетов (Т3а).
       moreScenarios: moreScenarios(o.expirySec),
       // Одноразовая ссылка входа клиента банка стенда: банк его уже опознал (эмулятор), подпись — на экране банка.
-      bankLogin: () => `${stand.urls.bankApp}${stand.stand.bankApp.session(DEMO_PRINCIPAL)}`,
+      bankLogin: () => `${stand.urls.bankApp}${stand.stand.bankApp.session(sc.principalRef)}`,
       // Реестры диагностики импортирует сборка контура; экраны DEMO-2 видят только снимок (Р-1246 п. 3, Р-1273 п. 3).
       diag: buildDiagSnapshot(),
       // Экран «Интерпретация» (К1.4): на локальном стенде эмуляторы — банк и продавцы (П2 п. 2).
