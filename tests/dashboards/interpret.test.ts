@@ -1,10 +1,12 @@
 // К1.3 DEMO-2 ч. 1: правила интерпретатора на синтетических записях линии — квалификация, «кто ошибся» по снимку
 // реестров, подставной агент (Р-1255 п. 1, Р-1273 п. 5), реестр Платформы «ждёт передачи» (Р-1275 п. 1), эмуляторы,
 // устойчивость к любой записи, прошедшей parseWireItem (ревью К1.3 Б1).
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { codeWords, interpret, LOCAL_STAND_EMULATED, STAGES, type InterpretEnv } from "../../src/dashboards/interpret.js";
+import { JOURNAL_FIELDS, type JournalEntry } from "agentic-buyer-ref/src/agent/journal/index.js";
+import { codeWords, interpret, LOCAL_STAND_EMULATED, MERCHANT_CODE_RECORDS, STAGES, type InterpretEnv } from "../../src/dashboards/interpret.js";
 import { CODE_WORDS, CONTROL, PHRASES } from "../../src/dashboards/phrases.js";
 import { FAULT_OUTCOMES, faultOf, splitRuns } from "../../src/dashboards/control.js";
 import { rawInHumanText } from "./human-text.js";
@@ -12,7 +14,7 @@ import { buildDiagSnapshot } from "../../src/demo/diag.js";
 import { TRAINING_MERCHANTS } from "../../src/demo/shops.js";
 import { MESSAGES } from "../../src/demo/i18n.js";
 import { timeView } from "../../src/demo/money.js";
-import { parseWireItem, WIRE_SCENARIO_HIDDEN_STEPS, type DiagEntryWire, type DiagSnapshot, type WireItem, type WireMonitorEvent } from "../../src/dashboards/wire.js";
+import { parseWireItem, WIRE_CONSOLE_FIELDS, WIRE_SCENARIO_HIDDEN_STEPS, type DiagEntryWire, type DiagSnapshot, type WireItem, type WireMonitorEvent } from "../../src/dashboards/wire.js";
 
 const entry = (code: string, component: DiagEntryWire["component"], source: DiagEntryWire["source"], action: DiagEntryWire["action"]): DiagEntryWire => ({
   code,
@@ -57,6 +59,16 @@ const SNAPSHOT: DiagSnapshot = {
   ],
 };
 const ENV: InterpretEnv = { snapshot: SNAPSHOT, emulated: LOCAL_STAND_EMULATED };
+
+/** Корень ядра: тесты этого файла сверяют утверждения с его кодом, а не с пересказом. */
+const CORE = "node_modules/agentic-buyer-ref/src/agent";
+/** Шаблон пути пакета оплаты — **у источника**: в журнальной записи `shop.call` ядро пишет `method` дословно, и
+ *  рукописный ярлык разошёлся бы с ядром молча (замечание № 4 второго ревью к `Г5.2г`). */
+const PAY_METHOD = (() => {
+  const m = /"(POST \/v1\/shops\/[^"]*\/payment)"/.exec(readFileSync(`${CORE}/adapters/shops/adapter.ts`, "utf8"));
+  if (!m) throw new Error("шаблон пути пакета оплаты у источника не найден");
+  return m[1]!;
+})();
 
 let seq = 0;
 const at = "2026-11-06T10:00:00.000Z";
@@ -119,8 +131,12 @@ describe("интерпретатор: квалификация по правил
     // Тот же код у Платформы — запись реестра ПАО, а не продавца.
     const pao = interpret(mon({ source: "agent_platform", cls: "decline", what: "POST /pao/v1/mandates", status: 401, code: "SIGNATURE_INVALID" }), ENV);
     expect(pao.who).toMatchObject({ registry: "agent", component: "pao", side: ["agent"] });
-    // В журнале агента причина обращения к витрине — код продавца (ревью К1.3 № 6).
-    expect(interpret(con("shop.call", { reason: "SIGNATURE_INVALID" }), ENV).who).toMatchObject({ registry: "merchant", side: ["merchant", "agent"] });
+    // В журнале агента код витрины ядро кладёт в `detail` записи `shop.*` — его и разбирает реестр продавца
+    // (`declines/merchant.ts`: «в журнал код витрины идёт только как detail»; `Г5.2г`).
+    expect(interpret(con("shop.call", { detail: "SIGNATURE_INVALID" }), ENV).who).toMatchObject({ registry: "merchant", side: ["merchant", "agent"] });
+    // А тот же код в `reason` записи `shop.*` — код **агента**, и реестр у него агентский: `reason` у этих записей
+    // ядро ставит только из своих трёх кодов, с `detail` они взаимно исключаются (`ports/shop.ts`).
+    expect(interpret(con("shop.call", { reason: "SIGNATURE_INVALID" }), ENV).who).toMatchObject({ registry: "agent", side: ["agent"] });
   });
 
   it("чужой агент в пакете — не фрод: ошибка по реестру (агент или продавец, «после исправления»), С-07 у продавца, С-15 у агента", () => {
@@ -128,7 +144,14 @@ describe("интерпретатор: квалификация по правил
     expect(shop).toMatchObject({ kind: "error", situation: "С-07" });
     expect(shop.who).toMatchObject({ side: ["agent", "merchant"], verdict: "failure" });
     expect(shop.phrase.ru).not.toContain("Платформа остановила");
-    expect(interpret(con("purchase.unfinished", { reason: "PACKAGE_AGENT_MISMATCH" }), ENV)).toMatchObject({ kind: "error", situation: "С-15" });
+    // С-15 — тот же отказ, **как его записал агент**: запись журнала с кодом витрины в `detail` (носитель измерен,
+    // см. тест носителя ниже). Прежде здесь стоял `purchase.unfinished` с этим кодом в `reason` — форма, которой ядро
+    // не пишет (`Г5.2г`), и развилка держалась на реестре, а не на источнике записи. Запись — `shop.call` пути оплаты:
+    // отказ в пакете приходит на заказ и оплату, а не на выдачу каталога (замечание № 4 ревью к `Г5.2г`).
+    const told = interpret(con("shop.call", { detail: "PACKAGE_AGENT_MISMATCH", method: PAY_METHOD }), ENV);
+    expect(told).toMatchObject({ kind: "error", situation: "С-15" });
+    // Обе карточки достижимы и различаются **ровно источником записи**: один код, две строки, две разные карточки.
+    expect([shop.situation, told.situation]).toEqual(["С-07", "С-15"]);
   });
 
   it("отказ по лимиту клиента — конфликт С-26, сторона клиент и банк; лимит поручения — без С-26", () => {
@@ -239,11 +262,119 @@ describe("интерпретатор: квалификация по правил
     }
   });
 
-  it("журнал агента: отказ продавца в пересказе агента — по реестру продавца, если в реестре агента кода нет (Б3)", () => {
+  it("код витрины в журнале живёт в `detail` записей `shop.*`, и откатная цепочка «агент → продавец» недостижима — измерено у источника (Г5.2г)", () => {
+    // Прежде здесь стоял обратный тест: журнальная запись с кодом `PACKAGE_AGENT_MISMATCH` в `reason` искалась в
+    // реестре продавца по откатной цепочке. Цепочка снята: по решению владельца 11.12.2026 её недостижимость
+    // **измерена у источника**, а не выведена рассуждением. Измерение — двумя сторонами, обе от источника.
     const real: InterpretEnv = { snapshot: buildDiagSnapshot(), emulated: LOCAL_STAND_EMULATED };
-    const r = interpret(con("purchase.unfinished", { reason: "PACKAGE_AGENT_MISMATCH" }), real);
-    expect(r).toMatchObject({ kind: "error", situation: "С-15" });
-    expect(r.who).toMatchObject({ status: "found", registry: "merchant", side: ["agent", "merchant"], verdict: "failure" });
+    const codes = (id: string) => real.snapshot.registries.find((r) => r.id === id)!.entries.map((e) => e.code);
+    const agent = new Set(codes("agent"));
+    const merchantOnly = codes("merchant").filter((c) => !agent.has(c));
+    expect(merchantOnly.length, "проверка пуста: реестры перестали расходиться").toBeGreaterThan(0);
+
+    // Сторона первая: ни один код, которого нет в реестре агента, ядро не пишет в `reason` журнальной записи. В
+    // источнике такие коды встречаются **только** там, где живёт сторона продавца: в таблице кодов ответа витрины и в
+    // самом реестре продавца. Перечень мест — не рукописный предел, а то, что видно в коде ядра: появится новое место
+    // — строка покраснеет, и правило придётся пересмотреть, а не обойти.
+    const allowed = new Set([`${CORE}/declines/merchant.ts`, `${CORE}/adapters/shops/codes.ts`]);
+    for (const code of merchantOnly) {
+      const found = execFileSync("grep", ["-rlF", code, CORE], { encoding: "utf8" })
+        .split("\n")
+        .filter((p) => p !== "");
+      expect(found.filter((p) => !allowed.has(p)), `код продавца ${code} встречается в ядре вне стороны продавца`).toEqual([]);
+    }
+    // **Привязка к типу — сильнее любого поиска по тексту.** Поле `reason` записи журнала у ядра типизировано
+    // `JournalCode`, и кода витрины в этом типе нет: присваивание ниже не скомпилируется, как только ядро впустит код
+    // продавца в журнальную причину (замечание № 7 второго ревью к `Г5.2г`). Код взят представителем — остальные
+    // двенадцать держит перебор ниже.
+    type JournalReason = NonNullable<JournalEntry["reason"]>;
+    const merchantReasonImpossible: "ORDER_NOT_FOUND" extends JournalReason ? false : true = true;
+    expect(merchantReasonImpossible, "ядро впустило код витрины в `reason` журнальной записи").toBe(true);
+    expect(merchantOnly, "представитель перестал быть кодом только продавца").toContain("ORDER_NOT_FOUND");
+
+    // **И то же место, где правило живёт, — отдельной проверкой.** Поиском по именам кодов регресс, написанный
+    // переменной (`reason: code`), не поймать: ядро переводит код витрины в поле записи в одном месте, по признаку
+    // `isMerchantCode`. Каждая такая развилка должна класть код в `detail` (замечание № 3 ревью к `Г5.2г`).
+    const turns = execFileSync("grep", ["-rn", "isMerchantCode(", CORE], { encoding: "utf8" })
+      .split("\n")
+      .filter((l) => l !== "" && /\breason\b|\bdetail\b/.test(l));
+    expect(turns.length, "проверка пуста: место перевода кода витрины в запись не найдено").toBeGreaterThan(0);
+    for (const line of turns) expect(line, "ядро переводит код витрины не в `detail`").toMatch(/detail: code/);
+
+    // Сторона вторая: коды, которые ядро кладёт в `reason` записей `shop.*`, есть в реестре агента — значит первый шаг
+    // их находит и до второго дело не доходит. Перечень — **не рукописный**: он читается у источника, из объявления
+    // `ShopUnavailableCause` (`ports/shop.ts`), где `reason` и `detail` взаимно исключаются.
+    const shopPort = readFileSync(`${CORE}/ports/shop.ts`, "utf8");
+    const cause = /export type ShopUnavailableCause =([\s\S]*?);\n/.exec(shopPort)?.[1] ?? "";
+    expect(cause, "объявление ShopUnavailableCause у источника не найдено").toContain("reason");
+    const reasonCodes = [...cause.matchAll(/"([A-Z][A-Z_]*)"/g)].map((m) => m[1]!);
+    expect(reasonCodes.length, "проверка пуста: перечень кодов `reason` у источника не прочитан").toBeGreaterThan(0);
+    for (const code of reasonCodes) {
+      expect(agent.has(code), `${code} — свой код агента`).toBe(true);
+      expect(interpret(con("shop.unavailable", { reason: code }), real).who).toMatchObject({ status: "found", registry: "agent" });
+    }
+
+    // И показ: код витрины доходит до зрителя из `detail` — по реестру продавца. Запись берётся `shop.call`: это она
+    // пишется на каждое обращение, в том числе к заказу и оплате, откуда и приходят коды пакета
+    // (`PACKAGE_AGENT_MISMATCH`, `ORDER_NOT_PAYABLE`); `shop.unavailable` ядро пишет только о выдаче каталога, и гонять
+    // через неё все коды подряд значило бы проверять недостижимые пары (замечание № 4 ревью к `Г5.2г`).
+    for (const code of merchantOnly) {
+      const r = interpret(con("shop.call", { detail: code, method: PAY_METHOD }), real);
+      expect(r.who, code).toMatchObject({ status: "found", registry: "merchant" });
+    }
+
+    // **Записи, в `detail` которых код витрины, — по источнику, а не по префиксу `shop.`.** Источник называет их
+    // прямо; у `shop.readiness` в том же поле лежит код ПАО, а четыре имени у ПАО и витрины совпадают, и отказ
+    // Платформы уехал бы к зрителю как отказ продавца (блокер ревью к `Г5.2г`).
+    const merchantText = readFileSync(`${CORE}/declines/merchant.ts`, "utf8");
+    const named = /код витрины идёт только как detail\s*\n\/\/\s*\(([^)]*)\)/.exec(merchantText)?.[1] ?? "";
+    const kinds = named.split(",").map((s) => s.trim()).filter((s) => s !== "");
+    expect(kinds.length, "проверка пуста: перечень записей-носителей у источника не прочитан").toBeGreaterThan(0);
+    expect([...MERCHANT_CODE_RECORDS].sort(), "перечень записей-носителей разошёлся с источником").toEqual([...kinds].sort());
+    // И поведение — по **всем** совпадающим именам, а не по одному выбранному руками: пересечение реестров считается
+    // здесь же (замечание № 2 второго ревью к `Г5.2г`). Совпадение имён и есть причина блокера, поэтому проверяется и
+    // оно само: каждое такое имя у агента принадлежит ПАО, то есть Платформе, а не окружению продавца.
+    const overlap = codes("merchant").filter((c) => agent.has(c));
+    expect(overlap.length, "проверка пуста: имена реестров перестали совпадать").toBeGreaterThan(0);
+    const entryOf = (id: string, code: string) => real.snapshot.registries.find((r) => r.id === id)!.entries.find((e) => e.code === code)!;
+    for (const code of overlap) {
+      // Ставка проверки: у одного имени в двух реестрах **разные** записи, и взять не тот реестр значит показать
+      // зрителю не то — другую сторону, другое действие. Это и измеряется, а не объявляется.
+      const mine = entryOf("agent", code);
+      const theirs = entryOf("merchant", code);
+      expect([mine.component, mine.action, mine.source.join("+")], `${code}: записи реестров совпали, ставка проверки пуста`).not.toEqual([
+        theirs.component,
+        theirs.action,
+        theirs.source.join("+"),
+      ]);
+      expect(["pao", "agent"], `${code} у агента — не ПАО и не сам агент`).toContain(mine.component);
+      expect(interpret(con("shop.readiness", { detail: code }), real).who?.registry, `${code}: код не продавца разобран по реестру продавца`).not.toBe("merchant");
+    }
+
+    // А `BAD_RESPONSE` и `NO_RESPONSE` — не коды отказа: ядро кладёт их в то же поле `detail` («ответ не по форме»,
+    // «ответа нет»), в реестре продавца их нет, и реестр продавца о них не спрашивается — иначе запись уезжала бы к
+    // зрителю с вердиктом «кода нет в реестрах» (найдено живым прогоном пяти сюжетов приёмки 11.12, он и держит это
+    // впредь — `tests/demo/interpret-live.test.ts`). Форма — достижимая: `detail` и `reason` у этих записей взаимно
+    // исключаются, поэтому `reason` здесь нет вовсе (замечание № 2 ревью к `Г5.2г`).
+    for (const code of ["BAD_RESPONSE", "NO_RESPONSE"]) {
+      expect(codes("merchant"), code).not.toContain(code);
+      const r = interpret(con("shop.call", { detail: code }), real);
+      expect(r.kind, `${code}: «ответа нет» стало отказом`).toBe("norm");
+      expect(r.who, `${code}: разбор пошёл в реестр`).toBeUndefined();
+    }
+
+    // **Перечень полей записи журнала — от источника.** Поле, которого разбор линии не знает, он молча отбрасывает —
+    // так и терялся код витрины. Перечень у ядра закрытый и вывезен наружу (`JOURNAL_FIELDS`, Р37 п. 3), так что
+    // сверять есть с чем, а не с рукописным списком.
+    expect(JOURNAL_FIELDS).toContain("detail"); // носитель кода витрины — в перечне источника
+    expect(JOURNAL_FIELDS).toContain("reason");
+    const known = new Set<string>([...WIRE_CONSOLE_FIELDS, "at", "kind"]);
+    // Поля, которые разбор линии **не** берёт, названы здесь списком: не предел молчанием, а предел на виду. Появится
+    // у ядра новое поле — строка покраснеет, и его придётся либо показать зрителю, либо назвать здесь же.
+    // Причина у каждого названа: `agent` ставит место сборки и у всех записей он один (Р37 п. 3), `kid` — отпечаток
+    // ключа, зрителю он ничего не говорит, а `attempt` — номер попытки обращения к витрине: **это пробел показа**, а не
+    // ненужное поле (повтор обращения зритель не видит), и он назван здесь, а не умолчан (замечание № 8 ревью к `Г5.2г`).
+    expect(JOURNAL_FIELDS.filter((f) => !known.has(f)), "у ядра новое поле записи — показать зрителю или назвать").toEqual(["agent", "kid", "attempt"]);
   });
 
   it("стадия шага failed — по стадии конвейера; незнакомое событие ленты — «Событие Платформы»; без идентификатора фраза цельная (№ 16–18)", () => {

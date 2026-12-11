@@ -116,6 +116,14 @@ export const LOCAL_STAND_EMULATED: readonly Role[] = ["bank", "merchant"];
 const own = <T>(map: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
 
 const CODE_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** Записи журнала, в `detail` которых лежит **код витрины**: их называет источник — «в журнал код витрины идёт только
+ *  как detail (shop.call, shop.unavailable)» (`declines/merchant.ts`). Префиксом `shop.` здесь обойтись нельзя: у
+ *  `shop.readiness` в том же поле лежит код ПАО, код TLS или `HTTP_<статус>`, а имена четырёх кодов у ПАО и у витрины
+ *  совпадают (`SIGNATURE_INVALID`, `KEY_EXPIRED`, `RATE_LIMITED`, `UPSTREAM_UNAVAILABLE` — ядро предупреждает об этом
+ *  там же), и отказ Платформы уехал бы к зрителю как отказ продавца (блокер ревью подагента к `Г5.2г`). Перечень
+ *  привязан тестом к этой строке источника. */
+export const MERCHANT_CODE_RECORDS: ReadonlySet<string> = new Set(["shop.call", "shop.unavailable"]);
 /** Знаки кода — та же форма; длина — до `CODE_ACCEPTED`: длинный код (драйвер приписывает `UNEXPECTED_` к коду стенда) —
  *  усекается до `CODE_SHOWN`. */
 const CODE_CHARS_RE = /^[A-Z][A-Z0-9_]*$/;
@@ -163,10 +171,20 @@ export type Origin = "platform" | "merchant" | "agent";
 export type Sender = "agent" | "network" | "platform";
 
 /** Карточка по коду и стороне отказа; где соответствие неочевидно — не ставится (ревью К1.3 № 11, № 12). */
-function codeSituation(code: string, origin: Origin, codeDetail: string | undefined): string | undefined {
+function codeSituation(code: string, origin: Origin, codeDetail: string | undefined, journal: boolean): string | undefined {
   if (code === "MANDATE_REVOKED" || code === "DECLINED_MANDATE_REVOKED") return "С-28";
   if (code === "LIMIT_EXCEEDED" && codeDetail === "CLIENT") return "С-26";
-  if (code === "PACKAGE_AGENT_MISMATCH") return origin === "merchant" ? "С-07" : "С-15";
+  // С-07 и С-15 — **две стороны одного отказа**: С-07 это сам отказ витрины в пакете с чужим агентом, С-15 — как его
+  // записал агент («останавливает покупку и не повторяет»; `docs/reference/situations.md` — «та же ситуация со стороны
+  // продавца»). Разводились они по реестру: продавец — С-07, агент — С-15. После правки носителя (`Г5.2г`: код витрины
+  // живёт в `detail` записей `shop.*`) по реестру они больше не расходятся — у обеих сторон реестр продавца, — и С-15
+  // стала бы недостижимой. Поэтому сторона теперь берётся оттуда, где она и есть: строка монитора — это ответ витрины
+  // (С-07), запись журнала — рассказ агента о нём (С-15). Кода витрины в `reason` журнальной записи не бывает
+  // (измерено, см. `lookup`), так что журнальная строка с ним — всегда пересказ агента.
+  // Условие — «строка монитора **от продавца**», а не «не журнал»: иначе любая нежурнальная строка с этим кодом, в том
+  // числе шаг сюжета, получила бы сторону продавца (замечание № 6 второго ревью к `Г5.2г`; сегодня недостижимо, но
+  // умолчания здесь быть не должно).
+  if (code === "PACKAGE_AGENT_MISMATCH") return journal ? "С-15" : origin === "merchant" ? "С-07" : undefined;
   if (code === "SPLIT_WINDOW") return "С-05";
   if (code === "AGENT_UNKNOWN" && origin === "platform") return "С-14";
   if (code === "REQUEST_INVALID") return origin === "platform" ? "С-16" : "С-13";
@@ -177,10 +195,19 @@ function codeSituation(code: string, origin: Origin, codeDetail: string | undefi
 const PLATFORM_COMPONENTS: ReadonlySet<DiagComponent> = new Set(["pao", "pi", "platform"]);
 
 /** Запись реестра: отказ Платформы — только коды ПАО/ПИ/Платформы из реестра агента; отказ продавца — только реестр
- *  продавца (ревью К1.3 № 5, № 6). Журнал агента пересказывает и свои отказы, и отказы продавца: реестр агента, затем
- *  реестр продавца — оба реестра у агента, это его журнал (повторное ревью К1.3 Б3). */
+ *  продавца (ревью К1.3 № 5, № 6); свой отказ агента — только реестр агента.
+ *
+ *  Откатной цепочки «реестр агента → реестр продавца» (стояла здесь по повторному ревью К1.3 Б3) больше нет: она
+ *  **недостижима**, и это измерено у источника, а не выведено рассуждением (решение владельца 11.12.2026, `Г5.2г`).
+ *  Измерение — в тесте, а не копией здесь (копия разошлась бы с ядром молча, Р-1723): `tests/dashboards/interpret.test.ts`,
+ *  «код витрины в журнале живёт в `detail` записей `shop.*`…». Он берёт у реестров ядра коды, которые есть у продавца
+ *  и нет у агента, и показывает, что в `reason` журнальной записи ни один не попадает: единственное место, где ядро
+ *  превращает код витрины в поле записи, кладёт его в `detail` (`adapters/shops/adapter.ts` — `isMerchantCode`), а
+ *  `ShopUnavailableCause` (`ports/shop.ts`) — размеченное объединение, где `detail` и `reason` исключают друг друга.
+ *  Значит для `origin` «агент» второй шаг цепочки не мог сработать ни на одной записи, а совпадающие по имени коды
+ *  находятся первым шагом. */
 function lookup(snapshot: DiagSnapshot, code: string, origin: Origin): { entry: DiagEntryWire; registry: DiagRegistryId } | undefined {
-  const order: readonly DiagRegistryId[] = origin === "merchant" ? ["merchant"] : origin === "platform" ? ["agent"] : ["agent", "merchant"];
+  const order: readonly DiagRegistryId[] = origin === "merchant" ? ["merchant"] : ["agent"];
   for (const id of order) {
     const r = snapshot.registries.find((x) => x.id === id && x.status === "ready");
     const entry = r?.entries.find((e) => e.code === code && (origin !== "platform" || PLATFORM_COMPONENTS.has(e.component)));
@@ -200,7 +227,9 @@ function byRegistry(e: DiagEntryWire): { kind: Kind; verdict: Verdict } {
 export function qualifyCode(
   env: InterpretEnv,
   code: string,
-  o: { origin: Origin; sender: Sender; status?: number; codeDetail?: string },
+  // `journal` — обязателен нарочно: у признака «откуда запись» умолчания нет, иначе новый вызов, его забывший, молча
+  // получил бы сторону продавца (замечание № 6 ревью к `Г5.2г`; та же ошибка умолчания, что запрещает П26).
+  o: { origin: Origin; sender: Sender; status?: number; codeDetail?: string; journal: boolean },
 ): { kind: Kind; who: Who; situation?: string } {
   const found = lookup(env.snapshot, code, o.origin);
   const platformPending = env.snapshot.registries.some((r) => r.id === "platform" && r.status === "pending");
@@ -211,7 +240,7 @@ export function qualifyCode(
       ? { status: "found" as const, registry: found.registry, component: found.entry.component, action: found.entry.action, operator: found.entry.operator }
       : { status: o.origin === "platform" && platformPending ? ("pending" as const) : ("unknown" as const) }),
   };
-  const situation = codeSituation(code, o.origin, o.codeDetail);
+  const situation = codeSituation(code, o.origin, o.codeDetail, o.journal);
   const sit = situation !== undefined ? { situation } : {};
 
   // Фрод: попытку остановила другая сторона — «так и должно быть».
@@ -357,6 +386,7 @@ function interpretMonitor(item: Extract<WireItem, { stream: "monitor" }>, env: I
     const q = qualifyCode(env, e.code, {
       origin: toMerchant ? "merchant" : "platform",
       sender,
+      journal: false, // строка монитора: это сам ответ витрины или Платформы, а не пересказ агента
       ...(e.status !== undefined && { status: e.status }),
       ...(e.codeDetail !== undefined && { codeDetail: e.codeDetail }),
     });
@@ -507,7 +537,7 @@ function interpretScenario(item: Extract<WireItem, { stream: "scenario" }>, env:
   if (code !== undefined && !byEmulator) {
     // Отказ Платформы (лимит) и сбой эмулятора оператора Системы (сюжет 9) — не агента (ревью П-11.1г № 8).
     const platform = l.step === "limit.declined" || head === "operator";
-    const q = qualifyCode(env, code, { origin: platform ? "platform" : "agent", sender: platform ? "platform" : "agent" });
+    const q = qualifyCode(env, code, { origin: platform ? "platform" : "agent", sender: platform ? "platform" : "agent", journal: false });
     kind = q.kind;
     who = q.who;
     situation = q.situation ?? situation;
@@ -595,14 +625,33 @@ const CONSOLE_KEY = new Set(["offer.flagged", "offer.excluded", "agent.refused",
 function interpretConsole(item: Extract<WireItem, { stream: "console" }>, env: InterpretEnv): Interpretation {
   const l = item.line;
   const p = own(PHRASES.console, l.kind);
-  const code = l.reason !== undefined && CODE_RE.test(l.reason) ? l.reason : undefined;
+  // **Носитель кода витрины — `detail`, а не `reason`.** Прежде код витрины брался у `reason` записей `shop.*` — поля,
+  // в котором его не бывает: у `shop.call` и `shop.unavailable` ядро кладёт код витрины в `detail`, а `reason` там —
+  // один из трёх **своих** кодов (`MERCHANT_CODE_UNKNOWN`, `SHOP_SEARCH_DEADLINE`, `READINESS_UNAVAILABLE`), и поля эти
+  // взаимно исключают друг друга (`ShopUnavailableCause` — размеченное объединение). То есть реестр продавца
+  // спрашивался о коде агента, а настоящий код витрины до зрителя не доходил вовсе (находка ревью чата 08.12,
+  // решение владельца 11.12.2026 — `Г5.2г`).
+  // Код витрины берётся только тогда, когда он **есть в реестре продавца**: в `detail` этих записей ядро кладёт либо
+  // код витрины из перечня, либо `BAD_RESPONSE` / `NO_RESPONSE` — «ответ не по форме» и «ответа нет», а это не коды
+  // отказа и в реестре продавца их нет (измерено живым прогоном: без этой оговорки запись уезжала с вердиктом
+  // «кода нет в реестрах»). Для них остаётся `reason` — свой код агента, как и прежде.
+  const shopDetail = MERCHANT_CODE_RECORDS.has(l.kind) && typeof l.detail === "string" && CODE_RE.test(l.detail) ? l.detail : undefined;
+  // Отказ разбирать `detail` как код витрины — только когда реестр продавца **готов и кода в нём нет**: это и есть
+  // `BAD_RESPONSE` / `NO_RESPONSE`. Если реестр ещё не готов, код пропускается дальше, и зритель получает «реестр
+  // ждёт», а не тишину: иначе настоящий отказ витрины уехал бы нормой без вердикта (замечание № 5 второго ревью
+  // к `Г5.2г`; снимок приходит и с шины, где `pending` допустим).
+  const merchantReady = env.snapshot.registries.some((r) => r.id === "merchant" && r.status === "ready");
+  const shopCode = shopDetail !== undefined && (!merchantReady || lookup(env.snapshot, shopDetail, "merchant") !== undefined) ? shopDetail : undefined;
+  const reasonCode = l.reason !== undefined && CODE_RE.test(l.reason) ? l.reason : undefined;
+  const code = shopCode ?? reasonCode;
   let phrase = p ? fill(p, { ...l, code: code ?? "" }) : fallback("Журнал агента", "Agent journal", l.kind);
   let kind: Kind = "norm";
   let who: Who | undefined;
   let situation: string | undefined;
   if (code !== undefined && !TO_HUMAN_CODES.has(code)) {
-    // Причина обращения к витрине — код продавца (реестр продавца); остальное — реестр агента (ревью К1.3 № 6).
-    const q = qualifyCode(env, code, { origin: l.kind.startsWith("shop.") ? "merchant" : "agent", sender: "agent" });
+    // Реестр продавца спрашивается **только о коде витрины** — о том, что лежало в `detail` записи `shop.*`; свой код
+    // агента, даже в записи `shop.*`, разбирается по реестру агента (ревью К1.3 № 6, уточнено `Г5.2г`).
+    const q = qualifyCode(env, code, { origin: shopCode !== undefined ? "merchant" : "agent", sender: "agent", journal: true });
     kind = q.kind;
     who = q.who;
     situation = q.situation;
