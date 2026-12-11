@@ -267,8 +267,18 @@ describe("пульт: доска «Ход по стадиям» на живом 
     expect(toDone).toBeDefined();
     // Ревью П-2.1 № 10: время перехода и «в стадии с» — время события итога Платформы на шине, а не значение из того же
     // расчёта (сравнение с `toDone.at` было тавтологией).
-    const authorized = run2.find((i) => i.stream === "monitor" && i.event.source === "pao_event" && i.event.what === "operation.authorized");
-    expect(authorized?.stream === "monitor" && authorized.event.at).toBe(tx[0]!.since);
+    // Сверяется это **тем самым событием**, по которому доска перевела карточку: его номер карточка несёт сама
+    // (`outcomeSeq`). Прежде здесь стояло одно `operation.authorized`, и прогон краснел не по делу — порядок прихода
+    // событий на живом стенде не предопределён, клиринг успевает прислать `operation.settled` вслед за одобрением
+    // (найдено прогоном 11.12, Г5.2е). Сверка по множеству событий, которой я это сначала закрыл, проходила бы и когда
+    // время взято у постороннего события, — ослабление, снято блокером второго ревью к `Г5.2г`.
+    const outcomeSeq = tx[0]!.outcomeSeq;
+    expect(outcomeSeq, "карточка не назвала событие итога, по которому ушла в «Завершены»").toBeDefined();
+    const outcome = run2.find((i) => i.stream === "monitor" && i.event.seq === outcomeSeq);
+    expect(outcome, "события итога с этим номером на ленте сюжета нет").toBeDefined();
+    expect(outcome?.stream === "monitor" && outcome.event.source).toBe("pao_event");
+    expect(outcome?.stream === "monitor" && outcome.event.what, "итог взят не у события операции").toMatch(/^operation\./);
+    expect(outcome?.stream === "monitor" && outcome.event.at, "«в стадии с» — не время события итога на шине").toBe(tx[0]!.since);
     expect(toDone!.at).toBe(tx[0]!.since);
     // «График» (П-2.2): у покупки — отрезки по стадиям, последний — «Завершены», открытый, предыдущие закрыты.
     const row = first.board.graph.rows.find((r) => r.id === tx[0]!.id)!;
