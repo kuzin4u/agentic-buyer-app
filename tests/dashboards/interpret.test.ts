@@ -6,8 +6,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { JOURNAL_FIELDS, type JournalEntry } from "agentic-buyer-ref/src/agent/journal/index.js";
-import { codeWords, interpret, LOCAL_STAND_EMULATED, MERCHANT_CODE_RECORDS, STAGES, type InterpretEnv } from "../../src/dashboards/interpret.js";
-import { CODE_WORDS, CONTROL, PHRASES } from "../../src/dashboards/phrases.js";
+import { PURCHASE_STATES, STOP_CAUSES } from "agentic-buyer-ref/src/agent/pipeline/machine.js";
+import { PLATFORM_EVENT_TYPES, type Confirmation, type OperationStatus } from "agentic-buyer-ref/src/shared/domain.js";
+import type { PurchaseJournal } from "agentic-buyer-ref/src/agent/pipeline/machine.js";
+import { codeWords, interpret, LOCAL_STAND_EMULATED, MERCHANT_CODE_RECORDS, PURCHASE_STAGE, STAGES, STATE_DETAIL, type InterpretEnv } from "../../src/dashboards/interpret.js";
+import { CODE_WORDS, CONFIRMATION_STATE_WORDS, CONTROL, EVENT_WORDS, OPERATION_STATE_WORDS, PHRASES, PURCHASE_STATE_WORDS, STOP_CAUSE_WORDS } from "../../src/dashboards/phrases.js";
 import { FAULT_OUTCOMES, faultOf, splitRuns } from "../../src/dashboards/control.js";
 import { rawInHumanText } from "./human-text.js";
 import { buildDiagSnapshot } from "../../src/demo/diag.js";
@@ -161,8 +164,8 @@ describe("интерпретатор: квалификация по правил
     expect(r.phrase).toEqual({ ru: "Отказ: превышен лимит клиента в банке", en: "Declined: the client's bank limit exceeded" });
     const mandate = interpret(mon({ source: "pao_event", cls: "decline", what: "operation.declined", code: "LIMIT_EXCEEDED", codeDetail: "MANDATE" }), ENV);
     expect(mandate.situation).toBeUndefined();
-    expect(mandate.phrase.ru).toBe("Платформа: оплата отклонена (превышен лимит)");
-    expect(mandate.phrase.en).toBe("Platform: payment declined (limit exceeded)");
+    expect(mandate.phrase.ru).toBe("Платформа: пришло событие об отклонении оплаты (превышен лимит); итог читается у Платформы");
+    expect(mandate.phrase.en).toBe("Platform: a decline event arrived (limit exceeded); the outcome is read from the Platform");
   });
 
   it("сбой среды — ошибка, «сбой»; запрос подтверждения человеку (409 CONFIRMATION_REQUIRED) — норма", () => {
@@ -200,13 +203,23 @@ describe("интерпретатор: квалификация по правил
     for (const lang of ["ru", "en"] as const) expect(rawInHumanText(x.phrase[lang], lang), x.phrase[lang]).toBeUndefined();
   });
 
-  it("«оплачено» — только у события с источником pao_event (инвариант 6, ревью № 8); без суммы и кода — без пустых скобок", () => {
+  it("событие операции — сигнал, а не итог: «оплачено» не говорит ни одна строка события (инвариант 6 в редакции П31)", () => {
+    // Было: «Платформа: оплачено (итог по подписанному событию)». Два утверждения, и оба не держались: итог
+    // объявлялся по **одному событию потока**, без чтения у Платформы, а подписанных событий у ПАО 1.4.0 вовсе нет —
+    // подписи придут с 1.5.0 (П31). Блокер ревью к `Г5.2д`; «оплачено» осталось только у прочитанного.
     const fake = interpret(mon({ source: "agent_merchant", cls: "outcome", what: "operation.authorized" }), ENV);
     expect(fake.phrase.ru).not.toMatch(/оплачено/i);
     expect(fake.phrase.ru).toBe("Обращение: operation.authorized");
-    expect(interpret(mon({ source: "pao_event", cls: "outcome", what: "operation.authorized" }), ENV).phrase.ru).toBe("Платформа: оплачено (итог по подписанному событию)");
+    const ev = interpret(mon({ source: "pao_event", cls: "outcome", what: "operation.authorized" }), ENV);
+    expect(ev.phrase.ru).toBe("Платформа: пришло событие об одобрении оплаты; итог читается у Платформы");
+    for (const lang of ["ru", "en"] as const) {
+      expect(ev.phrase[lang], `${lang}: событие потока объявило итог`).not.toMatch(lang === "ru" ? /оплачено|списано/i : /\bpaid\b|debited/i);
+      expect(ev.phrase[lang], `${lang}: приписка о подписанном событии`).not.toMatch(/подписанн|signed/i);
+    }
+    // И у прочитанной записи слова об итоге остаются: запрет — на событие потока, а не на чтение.
+    expect(interpret(con("operation.status", { detail: "SETTLED", ref: "op_1" }), ENV).phrase.ru).toContain("списание подтверждено");
     const noCode = interpret(mon({ source: "pao_event", cls: "decline", what: "operation.declined" }), ENV);
-    expect(noCode).toMatchObject({ kind: "conflict", phrase: { ru: "Платформа: оплата отклонена" } });
+    expect(noCode).toMatchObject({ kind: "conflict", phrase: { ru: "Платформа: пришло событие об отклонении оплаты; итог читается у Платформы" } });
     expect(noCode.who).toBeUndefined();
   });
 
@@ -251,6 +264,144 @@ describe("интерпретатор: квалификация по правил
       expect(typeof r.phrase.en).toBe("string");
     }
     expect(parsed).toBeGreaterThan(raws.length / 2);
+  });
+
+  it("состояния покупки и операции зритель читает словами, а перечни слов сверены с источником обеими сторонами (Г5.2д)", () => {
+    // Ядро пишет состояние машинным словом — `detail` записи `purchase.stage` это `PurchaseState` или
+    // `STOPPED:уточнение` (`pipeline/machine.ts`), и зритель читал «Покупка — стадия `CART_PENDING`» (находка № 11
+    // пятого ревью подагента). Перечень слов сверяется с источником **обеими сторонами**: ни лишнего слова, ни
+    // пропущенного состояния (Р-1511).
+    expect([...PURCHASE_STATES].sort()).toEqual(Object.keys(PURCHASE_STATE_WORDS).sort());
+    for (const state of PURCHASE_STATES) {
+      const r = interpret(con("purchase.stage", { detail: state }), ENV);
+      for (const lang of ["ru", "en"] as const) {
+        expect(r.phrase[lang], `${state}/${lang}: слов нет`).toContain(PURCHASE_STATE_WORDS[state]![lang]);
+        expect(r.phrase[lang], `${state}/${lang}: машинное слово дошло до зрителя`).not.toContain(state);
+      }
+      // И раздел экрана назначен, а не «служебное»: начало и конец покупки уезжали в служебное (замечание № 10).
+      expect(r.stage, `${state}: раздел экрана не назначен`).not.toBe("service");
+    }
+    // **И перечень разделов — обеими сторонами.** Проверка «не служебное» одну сторону оставляла открытой: вернуть
+    // небывалое `SEARCH` не покраснело бы ничем, а это ровно найденный дефект (замечание № 1 второго ревью к `Г5.2д`).
+    // Какой именно раздел у состояния — здесь не измеряется; это названный предел, и он держится сверкой со
+    // `STEP_STAGE` ниже по файлу, где разделы шагов сюжета сверяются с теми же стадиями.
+    expect(Object.keys(PURCHASE_STAGE).sort(), "перечень разделов разошёлся с состояниями ядра").toEqual([...PURCHASE_STATES].sort());
+    // Фраза целиком — хотя бы у двух состояний: `toContain` пропустил бы несогласованный шаблон, и зритель читал бы
+    // «Покупка — стадия поручение корзины запрошено…» (замечание № 2 ревью к `Г5.2д`).
+    expect(interpret(con("purchase.stage", { detail: "CART_PENDING" }), ENV).phrase).toEqual({
+      ru: "Покупка: поручение корзины запрошено, ждёт подписи человека",
+      en: "Purchase: the cart mandate is requested, awaiting the person's signature",
+    });
+    expect(interpret(con("purchase.stage", { detail: "SETTLING" }), ENV).phrase.ru).toBe("Покупка: оплата авторизована, ждёт итога расчёта");
+    // И два состояния, где слова повторяли подлежащее — выходило «Покупка: покупка остановлена» (замечание № 3
+    // второго ревью к `Г5.2д`): их проверка держит именно согласование шаблона со словами.
+    expect(interpret(con("purchase.stage", { detail: "NEW" }), ENV).phrase).toEqual({
+      ru: "Покупка: создана, допуск агента не проверен",
+      en: "Purchase: created, the agent's admission is unchecked",
+    });
+    expect(interpret(con("purchase.stage", { detail: `STOPPED:${STOP_CAUSES[0]}` }), ENV).phrase).toEqual({
+      ru: "Покупка: остановлена — корзина исключена политикой самого агента",
+      en: "Purchase: stopped — the cart was excluded by the agent's own policy",
+    });
+    // Остановка с уточнением: состояние словами **и** уточнение словами — и уточнения у источника свой закрытый
+    // перечень, который с кодами реестра нарочно не пересекается, поэтому словарь у них свой. Сверка — обеими
+    // сторонами, и непересечение с реестром тоже проверяется: иначе словари разъехались бы молча.
+    const real: InterpretEnv = { snapshot: buildDiagSnapshot(), emulated: LOCAL_STAND_EMULATED };
+    const agentCodes = real.snapshot.registries.find((r) => r.id === "agent")!.entries.map((e) => e.code);
+    const said = STOP_CAUSE_WORDS as Readonly<Record<string, { ru: string; en: string }>>;
+    expect([...STOP_CAUSES].sort()).toEqual(Object.keys(said).sort());
+    for (const cause of STOP_CAUSES) {
+      expect(agentCodes, `${cause} — уточнение, а не код реестра`).not.toContain(cause);
+      const stopped = interpret(con("purchase.stage", { detail: `STOPPED:${cause}` }), real);
+      for (const lang of ["ru", "en"] as const) {
+        expect(stopped.phrase[lang]).toContain(PURCHASE_STATE_WORDS.STOPPED[lang]);
+        expect(stopped.phrase[lang]).toContain(said[cause]![lang]);
+        expect(stopped.phrase[lang], `${cause}/${lang}: машинное слово дошло до зрителя`).not.toContain(cause);
+      }
+    }
+
+    // Состояния операции: у источника перечень только типом (`OperationStatus`), поэтому и сверка — типом, обеими
+    // сторонами. Лишний ключ или пропущенное состояние не скомпилируются.
+    type Said = keyof typeof OPERATION_STATE_WORDS;
+    const bothWays: [Exclude<OperationStatus, Said>, Exclude<Said, OperationStatus>] extends [never, never] ? true : false = true;
+    expect(bothWays, "перечень состояний операции разошёлся с типом ядра").toBe(true);
+    // Но типовая проверка краснеет только у `tsc`, а в прогоне всегда истинна — поэтому **и измерение**: перечень
+    // статусов операции есть в копии протокола ПАО, которую ядро везёт с собой (замечание № 7 ревью к `Г5.2д`).
+    const pao = readFileSync("node_modules/agentic-buyer-ref/docs/core/protocol/agent-protocol.v1.4.0.yaml", "utf8");
+    // Якорь — схема операции: в протоколе есть и другие `status` (у поручения — `ACTIVE`, `EXPIRED`, `REVOKED`), и без
+    // якоря сверка шла бы с чужим перечнем.
+    expect(pao, "схемы Operation в копии протокола ПАО нет").toContain("\n    Operation:\n");
+    const schema = pao.slice(pao.indexOf("\n    Operation:\n"));
+    const block = /\n {8}status:\n {10}type: string\n {10}enum:\n((?: {10}- [A-Z_]+\n)+)/.exec(schema)?.[1] ?? "";
+    const fromPao = [...block.matchAll(/- ([A-Z_]+)/g)].map((m) => m[1]!);
+    expect(fromPao.length, "перечень статусов операции в копии протокола ПАО не прочитан").toBeGreaterThan(0);
+    expect([...fromPao].sort(), "слова состояний операции разошлись с протоколом ПАО").toEqual(Object.keys(OPERATION_STATE_WORDS).sort());
+    for (const [state, said] of Object.entries(OPERATION_STATE_WORDS)) {
+      const r = interpret(con("operation.status", { detail: state, ref: "op_d" }), ENV);
+      for (const lang of ["ru", "en"] as const) {
+        expect(r.phrase[lang], `${state}/${lang}: слов нет`).toContain(said[lang]);
+        expect(r.phrase[lang], `${state}/${lang}: машинное слово дошло до зрителя`).not.toContain(state);
+      }
+    }
+    // Состояния подтверждения — та же запись-состояние (блокер ревью к `Г5.2д`: зритель читал машинное `PENDING`).
+    // Сверка с типом ядра — обеими сторонами.
+    type SaidC = keyof typeof CONFIRMATION_STATE_WORDS;
+    type CoreC = Confirmation["status"];
+    const bothWaysC: [Exclude<CoreC, SaidC>, Exclude<SaidC, CoreC>] extends [never, never] ? true : false = true;
+    expect(bothWaysC, "перечень состояний подтверждения разошёлся с типом ядра").toBe(true);
+    for (const [state, said] of Object.entries(CONFIRMATION_STATE_WORDS)) {
+      const r = interpret(con("confirmation.status", { detail: state, ref: "cnf_d" }), ENV);
+      for (const lang of ["ru", "en"] as const) {
+        expect(r.phrase[lang], `${state}/${lang}: слов нет`).toContain(said[lang]);
+        expect(r.phrase[lang], `${state}/${lang}: машинное слово дошло до зрителя`).not.toContain(state);
+      }
+    }
+
+    // **Форма значения — от типа источника, а не от нашего `split(":")`.** Если ядро перепишет форму остановки,
+    // присваивание ниже не скомпилируется (замечание № 9 ревью к `Г5.2д`).
+    type StageDetail = Extract<Parameters<PurchaseJournal["record"]>[0], { kind: "purchase.stage" }>["detail"];
+    const stopForm: StageDetail = `STOPPED:${STOP_CAUSES[0]}`;
+    expect(stopForm).toBe(`STOPPED:${STOP_CAUSES[0]}`);
+
+    // События ленты в записи `event.handled` — тоже словами, перечень сверен с `PLATFORM_EVENT_TYPES` ядра обеими
+    // сторонами. Нашло это не ревью, а выметание сырого, распространённое на строки «подробностей».
+    expect([...PLATFORM_EVENT_TYPES].sort()).toEqual(Object.keys(EVENT_WORDS).sort());
+    for (const type of PLATFORM_EVENT_TYPES) {
+      const r = interpret(con("event.handled", { detail: type }), ENV);
+      for (const lang of ["ru", "en"] as const) {
+        expect(r.phrase[lang], `${type}/${lang}: слов нет`).toContain(EVENT_WORDS[type][lang]);
+        expect(r.phrase[lang], `${type}/${lang}: машинное имя события дошло до зрителя`).not.toContain(type);
+      }
+    }
+    // Фраза события целиком: `toContain` пропускал несогласованный шаблон, и по-английски выходило «The agent handled
+    // event the mandate was signed by the client» (замечание № 4 второго ревью к `Г5.2д`). Слова событий — названия
+    // **сообщения**, а не утверждения о случившемся: запись ядро пишет, приняв событие, до всякого чтения (инвариант 6).
+    expect(interpret(con("event.handled", { detail: "operation.settled" }), ENV).phrase).toEqual({
+      ru: "Агент обработал сообщение Платформы о подтверждении списания",
+      en: "The agent handled a Platform message about the debit confirmation",
+    });
+
+    // И в текстах **всех** новых словарей нет сырого: имён полей, машинных кодов, латиницы в русском (З2). Прежде
+    // выметание шло только по `CODE_WORDS` (замечание № 12 ревью к `Г5.2д`).
+    for (const [name, dict] of [
+      ["состояния покупки", PURCHASE_STATE_WORDS],
+      ["состояния операции", OPERATION_STATE_WORDS],
+      ["состояния подтверждения", CONFIRMATION_STATE_WORDS],
+      ["уточнения остановки", STOP_CAUSE_WORDS],
+      ["события ленты", EVENT_WORDS],
+    ] as const)
+      for (const [key, phrase] of Object.entries(dict))
+        for (const lang of ["ru", "en"] as const)
+          expect(rawInHumanText(phrase[lang], lang), `${name}/${key}/${lang}: ${phrase[lang]}`).toBeUndefined();
+
+    // **И главное — сторона полноты.** Машинное значение доходит до зрителя ровно там, где шаблон фразы подставляет
+    // `{detail}`; значит перечень переводимых записей обязан совпадать с перечнем таких шаблонов. Это и держит
+    // следующий случай: новая фраза с `{detail}` без слов краснеет здесь, а не доходит до зрителя (`Г5.2д`).
+    const withDetail = Object.entries(PHRASES.console)
+      .filter(([, phrase]) => phrase.ru.includes("{detail}") || phrase.en.includes("{detail}"))
+      .map(([kind]) => kind);
+    expect(withDetail.length, "проверка пуста: фраз с подстановкой `{detail}` нет").toBeGreaterThan(0);
+    expect([...withDetail].sort(), "есть фраза с `{detail}` без словаря состояний — машинное слово уедет зрителю").toEqual(Object.keys(STATE_DETAIL).sort());
   });
 
   it("тестовый снимок повторяет настоящие реестры: каждая пара «реестр — код» есть в снимке сборки контура (повторное ревью Б3)", () => {

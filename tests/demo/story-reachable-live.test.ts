@@ -64,7 +64,7 @@ import { splitRuns } from "../../src/dashboards/control.js";
 import { interpret, LOCAL_STAND_EMULATED, type InterpretEnv } from "../../src/dashboards/interpret.js";
 import { isCoreWord, isOutcomeRead, READ_RECORD, runIdsOf, SETTLING_STATE, STOP_RECORD, STOPPED_STATE, storyOf, UNCONFIRMED_CODE } from "../../src/dashboards/story.js";
 import { parseWireItem } from "../../src/dashboards/wire.js";
-import { PHRASES } from "../../src/dashboards/phrases.js";
+import { OPERATION_STATE_WORDS, PHRASES } from "../../src/dashboards/phrases.js";
 import { buildDiagSnapshot } from "../../src/demo/diag.js";
 
 describe("Г5.2в: случай «повисший резерв» достижим живым прогоном", { timeout: 180_000 }, () => {
@@ -227,11 +227,16 @@ describe("Г5.2в: случай «повисший резерв» достижи
     // И фраза строки — из словаря, с прочитанным статусом, **на двух языках**: «непусто» держало бы почти ничего
     // (замечание № 6 десятого ревью). Шаблон берётся у словаря, а статус — у записи ядра.
     expect(PHRASES.console[READ_RECORD], "фразы прочитанной записи нет в словаре").toBeDefined();
-    for (const lang of ["ru", "en"] as const) expect(line.phrase[lang], lang).toContain(String(read.detail));
     expect(line.phrase.ru).not.toBe(line.phrase.en);
-    // Статус в этой фразе зритель видит **машинным словом** — дефект кирпича `Г5.2д` того же окна. Проверяется форма
-    // значения у источника, а не конкретный статус строкой: привязка к `AUTHORIZED` краснела бы от иного первого
-    // чтения, а не по делу (замечание № 5 одиннадцатого ревью).
+    // Статус в записи ядра — машинное слово, а зрителю он доходит **словами**: кирпич `Г5.2д`. Прежде здесь стояла
+    // метка дефекта (фраза содержала `AUTHORIZED`); теперь — проверка самого перевода, обеими сторонами и на двух
+    // языках, со словами из словаря, а не из этого теста.
     expect(String(read.detail), "статус у записи ядра — машинное слово").toMatch(/^[A-Z][A-Z_]*$/);
+    const said = (OPERATION_STATE_WORDS as Readonly<Record<string, { ru: string; en: string }>>)[String(read.detail)];
+    expect(said, `состояния операции ${String(read.detail)} нет в словаре`).toBeDefined();
+    for (const lang of ["ru", "en"] as const) {
+      expect(line.phrase[lang], lang).toContain(said![lang]);
+      expect(line.phrase[lang], `${lang}: машинное слово дошло до зрителя`).not.toContain(String(read.detail));
+    }
   });
 });

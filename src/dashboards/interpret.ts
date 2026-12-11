@@ -5,7 +5,7 @@
 // Таблицы читаются только по собственным ключам (`own`): имя из записи — данные, не ключ прототипа (ревью К1.3 Б1).
 import type { DiagAction, DiagComponent, DiagEntryWire, DiagRegistryId, DiagSnapshot, DiagSource, DiagTexts, WireItem, WireLang, WireMoney, WireMonitorEvent } from "./wire.js";
 import { WIRE_ID_KEYS } from "./wire.js";
-import { BY_UNKNOWN, BY_WORDS, CODE_WORDS, PHRASES, type Phrase } from "./phrases.js";
+import { BY_UNKNOWN, BY_WORDS, CODE_WORDS, CONFIRMATION_STATE_WORDS, EVENT_WORDS, OPERATION_STATE_WORDS, PHRASES, PURCHASE_STATE_WORDS, STOP_CAUSE_WORDS, type Phrase } from "./phrases.js";
 
 export const STAGES = ["mandate", "search", "cart", "payment", "confirmation", "outcome", "revoke", "service"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -281,6 +281,26 @@ export function codeWords(v: string, lang: WireLang): string {
     .map((c) => own(CODE_WORDS, c)?.[lang] ?? c)
     .join(", ");
 }
+
+/** Состояние покупки или операции — словами зрителю. Форма значения измерена у ядра: у `purchase.stage` это либо
+ *  состояние, либо `STOPPED:уточнение` (`PurchaseState | STOPPED:${StopCause}`), у `operation.status` — состояние
+ *  операции. Неизвестное слово остаётся как есть: лучше машинное слово, чем молчание (`Г5.2д`). */
+export function stateWords(v: string, lang: WireLang, words: Readonly<Record<string, Phrase>>): string {
+  const [state, cause] = v.split(":");
+  const said = own(words, state ?? "")?.[lang] ?? state ?? v;
+  // Уточнение остановки — из своего словаря: у источника это закрытый перечень, который с кодами реестра нарочно не
+  // пересекается (`STOP_CAUSES`), поэтому спрашивать о нём `CODE_WORDS` было бы спрашиванием не того словаря.
+  if (cause === undefined) return said;
+  return `${said} — ${own(STOP_CAUSE_WORDS, cause)?.[lang] ?? codeWords(cause, lang)}`;
+}
+
+/** Записи, у которых `detail` — состояние, а не свободное значение: ровно их `detail` переводится в слова. */
+export const STATE_DETAIL: Readonly<Record<string, Readonly<Record<string, Phrase>>>> = {
+  "purchase.stage": PURCHASE_STATE_WORDS,
+  "operation.status": OPERATION_STATE_WORDS,
+  "confirmation.status": CONFIRMATION_STATE_WORDS,
+  "event.handled": EVENT_WORDS,
+};
 
 /** Подстановка `{ключ}`. Необязательная часть шаблона — в `[…]`: выпадает целиком, если подставить в ней нечего
  *  (сумма или код не пришли — ревью К1.3 № 9, № 10). Скобки разбираются в шаблоне до подстановки данных. */
@@ -604,11 +624,16 @@ const CONSOLE_STAGE: Readonly<Record<string, Stage>> = {
   "payment.unconfirmed": "outcome",
 };
 
-/** Стадия конвейера покупки ядра агента (`purchase.stage`, поле detail) → стадия экрана. */
-const PURCHASE_STAGE: Readonly<Record<string, Stage>> = {
+/** Состояние покупки ядра агента (`purchase.stage`, поле `detail`) → раздел экрана.
+ *
+ *  Перечень **закрытый и сверен с `PURCHASE_STATES` ядра обеими сторонами** тестом: здесь стояло `SEARCH`, которого у
+ *  ядра нет, и не стояли `NEW` и `DONE` — оба уезжали в «служебное», то есть начало и конец покупки зритель в разделах
+ *  не видел. Расхождение нашло ревью к `Г5.2д` (замечание № 10): соседний перечень из того же источника разошёлся, и
+ *  не ловил этого никто. */
+export const PURCHASE_STAGE: Readonly<Record<string, Stage>> = {
+  NEW: "mandate",
   INTENT_PENDING: "mandate",
   INTENT_ACTIVE: "mandate",
-  SEARCH: "search",
   OFFERS: "search",
   CART_PENDING: "cart",
   CART_ACTIVE: "cart",
@@ -616,6 +641,7 @@ const PURCHASE_STAGE: Readonly<Record<string, Stage>> = {
   AUTHORIZING: "payment",
   CONFIRMING: "confirmation",
   SETTLING: "outcome",
+  DONE: "outcome",
   STOPPED: "outcome",
 };
 
@@ -644,7 +670,19 @@ function interpretConsole(item: Extract<WireItem, { stream: "console" }>, env: I
   const shopCode = shopDetail !== undefined && (!merchantReady || lookup(env.snapshot, shopDetail, "merchant") !== undefined) ? shopDetail : undefined;
   const reasonCode = l.reason !== undefined && CODE_RE.test(l.reason) ? l.reason : undefined;
   const code = shopCode ?? reasonCode;
-  let phrase = p ? fill(p, { ...l, code: code ?? "" }) : fallback("Журнал агента", "Agent journal", l.kind);
+  // Состояние в фразе — **словами**, а не машинным словом ядра: «Покупка — стадия `CART_PENDING`» зрителю ничего не
+  // говорит (находка № 11 пятого ревью подагента, кирпич `Г5.2д`). Переводятся только записи, у которых `detail` и есть
+  // состояние (`STATE_DETAIL`); у остальных `detail` — свободное значение, и трогать его нельзя.
+  const stateDict = own(STATE_DETAIL, l.kind);
+  const said =
+    stateDict !== undefined && typeof l.detail === "string"
+      ? { ru: stateWords(l.detail, "ru", stateDict), en: stateWords(l.detail, "en", stateDict) }
+      : undefined;
+  let phrase = p
+    ? said === undefined
+      ? fill(p, { ...l, code: code ?? "" })
+      : { ru: fill(p, { ...l, detail: said.ru, code: code ?? "" }).ru, en: fill(p, { ...l, detail: said.en, code: code ?? "" }).en }
+    : fallback("Журнал агента", "Agent journal", l.kind);
   let kind: Kind = "norm";
   let who: Who | undefined;
   let situation: string | undefined;
