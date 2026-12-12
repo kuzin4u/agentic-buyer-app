@@ -44,6 +44,14 @@
 // истекает никогда. Своего файла параметров приложение не заводит нарочно («значения принадлежат ядру», там же),
 // поэтому живой прогон второго случая требует либо правки параметров ядра, либо отступления от этого правила — и то и
 // другое решает владелец, строкой в тесте это не делается.
+// **Измерено 12.12.2026 и опровергнуто: дело не в длине границы.** Ядро закрыло свою половину (`agentic-buyer-ref#126`,
+// слит владельцем: граница стадии 6 — меньшее из своего предела `settlement_wait_max_sec` = 120 с и `reservation_ttl_sec`),
+// прогон запущен на ядре с `main` — и упёрся в другое: **приложение стадию 6 ядра не ведёт**, у покупки ядра она
+// отдельным вызовом `settle(signal?)`, а демо вызывает только `intent … authorize` и отпускает покупку в `SETTLING`
+// (ноль вызовов `settle` по всему `src/` и `tests/`). За 170 с после `SETTLING` в журнале нет ни второго `GET`, ни
+// остановки — отсчёт границы у ядра не начинается, и случай недостижим при любом её значении. Подробный дамп ленты и
+// разбор — у самого прогона ниже; строка — в STATUS «Открыто», вопрос — в PR #97. Абзац ниже сохранён как прежнее
+// объяснение, снятое измерением: длина границы была причиной не единственной и не главной.
 // **И путь без правки параметров искали — измерением, а не рассуждением (решение владельца 11.12.2026, п. 1).** Пробой
 // живого стенда проверено: покупка доходит до расчёта (`purchase.stage SETTLING` в журнале), отзыв поручения-намерения
 // с пульта Платформа принимает (`outcome: done`, 200) — и остановки покупки **не происходит** ни через 5, ни через 20
@@ -66,6 +74,15 @@ import { isCoreWord, isOutcomeRead, READ_RECORD, runIdsOf, SETTLING_STATE, STOP_
 import { parseWireItem } from "../../src/dashboards/wire.js";
 import { OPERATION_STATE_WORDS, PHRASES } from "../../src/dashboards/phrases.js";
 import { buildDiagSnapshot } from "../../src/demo/diag.js";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+/** Параметры ядра — **тот же файл, что демо-стенд подаёт ядру** (`src/demo/stand.ts`, `agentParamsPath()`): граница
+ *  ожидания расчёта читается у источника, а не пишется числом в тесте (Р-1730). Своего файла параметров приложение не
+ *  заводит нарочно — значения принадлежат ядру. */
+const CORE_PARAMS = JSON.parse(readFileSync(createRequire(import.meta.url).resolve("agentic-buyer-ref/config/params.stand.json"), "utf8")) as Readonly<Record<string, number | undefined>> & {
+  readonly reservation_ttl_sec: number;
+};
 
 describe("Г5.2в: случай «повисший резерв» достижим живым прогоном", { timeout: 180_000 }, () => {
   let demo: Demo;
@@ -239,4 +256,110 @@ describe("Г5.2в: случай «повисший резерв» достижи
       expect(line.phrase[lang], `${lang}: машинное слово дошло до зрителя`).not.toContain(String(read.detail));
     }
   });
+
+  // **Второй случай рассказа — живым прогоном** (задача чата `7652636978`; специальный акцепт владельца 12.12.2026,
+  // 14:59: «Да, акцепт: живой прогон второго случая рассказа — задачей ядра (#126), затем живой тест в приложении»).
+  //
+  // Что изменилось с ядром `agentic-buyer-ref#126`: граница ожидания расчёта на стадии 6 — не срок резерва Платформы
+  // (неделя), а **меньшее из своего предела ядра `settlement_wait_max_sec` и `reservation_ttl_sec`**. Предел берётся из
+  // того же файла параметров ядра, который демо-стенд подаёт ядру (`src/demo/stand.ts`, `agentParamsPath()`), — поэтому
+  // здесь он читается **оттуда же**, а не пишется числом (Р-1730): меняется стенд ядра — меняется и это измерение.
+  //
+  // Прогон: покупка доходит до расчёта (`SETTLING`), клиринг никто не проводит — у демо-стенда прохода клиринга в этом
+  // сюжете нет, — и ядро на границе спрашивает Платформу последний раз, получает по-прежнему `AUTHORIZED` и
+  // останавливает покупку кодом «итог оплаты не подтверждён». Измеряется то, что просила задача: время от прочитанного
+  // одобрения до последнего `GET`, число `GET` до границы и то, что **итог пришёл после ответа Платформы**, а не вместо
+  // него (инвариант 6).
+  const BORDER_SEC = Math.min(CORE_PARAMS.settlement_wait_max_sec ?? Number.POSITIVE_INFINITY, CORE_PARAMS.reservation_ttl_sec);
+  //
+  // **Прогон написан и не исполняется — и причина измерена, а не предположена.** Прогон запускался на ядре с `main`
+  // (граница 120 с, ключ `settlement_wait_max_sec` в `node_modules/agentic-buyer-ref/config/params.stand.json`) и
+  // упёрся не в границу. Дамп ленты после перехода покупки в расчёт (12.12.2026, 20:51:17):
+  //
+  //   J 20:51:17.016 purchase.stage SETTLING
+  //   J 20:51:17.027 pao.call 200
+  //   — и за следующие 170 с в журнале **ни одной записи**: ни второго `GET` операции, ни остановки покупки.
+  //
+  // Почему: **приложение стадию 6 ядра не ведёт.** У покупки ядра стадия 6 — отдельный вызов `settle(signal?)`
+  // (`agentic-buyer-ref`, `agent/pipeline/purchase.ts`), и демо его не делает: по ленте покупки вызываются `intent`,
+  // `awaitIntent`, `search`, `cart`, `awaitCart`, `placeOrder`, `authorize` (`src/demo/scenarios.ts`) — и на этом
+  // покупка отпускается в состоянии `SETTLING`. Поиск по `src/` и `tests/` даёт **ноль** вызовов `settle` ядра. Значит
+  // отсчёт границы у ядра не начинается вовсе, и второй случай недостижим **при любом** значении границы: ни неделя, ни
+  // 120 с тут ничего не меняют. Прежнее объяснение («дело в длине границы») измерением опровергнуто.
+  //
+  // Поэтому прогон стоит пропуском, а не зелёным и не красным: тело готово и начнёт мерить в тот день, когда
+  // приложение стадию 6 поведёт. Кто и как её ведёт — решение не теста: вызов `settle` меняет, что показывает демо во
+  // **всех** сюжетах (клиринга в демо никто не проводит, значит каждая покупка доходила бы до границы и
+  // останавливалась кодом «итог не подтверждён»). Строка — в STATUS «Открыто», вопрос — в PR #97.
+  it.skip(
+    `второй случай рассказа (settlement_unknown) — живой прогон: граница ${String(BORDER_SEC)} с; пропуск, пока приложение не ведёт стадию 6 ядра (settle), см. STATUS «Открыто»`,
+    async () => {
+      await demo.scenarios.settled();
+      const n0 = lastStep();
+      expect((await post("/scenario/intent")).status).toBe(202);
+      const iw = await until(after(n0, "intent.awaiting_signature"));
+      await demo.stand.stand.issuer.sign(String(iw.params.mandate_id));
+      await demo.scenarios.settled();
+      const n = lastStep();
+      expect((await post("/scenario/purchase")).status).toBe(202);
+      await until(after(n, "cart.card"));
+      expect((await post("/scenario/cart/accept")).status).toBe(202);
+      const cw = await until(after(n, "cart.awaiting_signature"));
+      await demo.stand.stand.issuer.sign(String(cw.params.mandate_id));
+
+      // Ядро прочитало одобрение операции у Платформы — отсюда у него и идёт отсчёт границы (`authorizedAt` ядра).
+      const authRead = await until(() => journal().find((l) => l.seq > n && l.kind === READ_RECORD && l.detail === "AUTHORIZED"));
+      // И само говорит, что перешло к расчёту: это то состояние, которым второй случай отличается от первого.
+      const settling = await until(() => journal().find((l) => l.seq > n && l.kind === STOP_RECORD && l.detail === SETTLING_STATE));
+      expect(authRead.seq).toBeLessThan(settling.seq);
+
+      // Ждём границу. Запас к сроку — на прогон покупки и такт шины; ожидание не настенная оценка случая, а предел.
+      const stop = await until(
+        () => journal().find((l) => l.seq > n && l.kind === STOP_RECORD && String(l.detail).startsWith(STOPPED_STATE) && l.reason === UNCONFIRMED_CODE),
+        (BORDER_SEC + 60) * 1000,
+      );
+
+      // **Измерения задачи.** Время — по метке самой ленты, а не по часам теста: мерить своим временем то, что пишет
+      // ядро, значит мерить задержку шины вместе со сроком.
+      const reads = journal().filter((l) => l.seq > n && l.kind === READ_RECORD);
+      const lastRead = reads[reads.length - 1]!;
+      const waitedSec = (Date.parse(lastRead.at) - Date.parse(authRead.at)) / 1000;
+      // Число `GET` до границы: один на входе в ожидание и один на самой границе — меньше двух означало бы, что ядро
+      // закрыло ожидание, не спросив Платформу.
+      expect(reads.length, `GET операции за прогон: ${String(reads.length)} — на входе в ожидание и на границе должно быть не меньше двух`).toBeGreaterThanOrEqual(2);
+      // Срок выдержан по метке ленты. Допуск назван: вверх — такт шины и запись в журнал, вниз — ничего, раньше
+      // границы ядро закрывать ожидание не вправе.
+      expect(waitedSec, `от прочитанного одобрения до последнего GET прошло ${waitedSec.toFixed(1)} с при границе ${String(BORDER_SEC)} с`).toBeGreaterThanOrEqual(BORDER_SEC - 1);
+      expect(waitedSec, `от прочитанного одобрения до последнего GET прошло ${waitedSec.toFixed(1)} с при границе ${String(BORDER_SEC)} с`).toBeLessThanOrEqual(BORDER_SEC + 30);
+
+      // **Инвариант 6: итог — из прочитанного у Платформы.** Последний `GET` ядро сделало **до** записи остановки, и
+      // Платформа на нём ответила по-прежнему `AUTHORIZED`: расчёт не подтверждён, а не «агент перестал ждать».
+      expect(lastRead.seq, "запись остановки пришла раньше последнего GET — тогда итог не из ответа Платформы").toBeLessThan(stop.seq);
+      expect(lastRead.detail, "на границе Платформа ответила не AUTHORIZED — тогда это другой случай").toBe("AUTHORIZED");
+      expect(reads.some((l) => l.detail === "SETTLED"), "расчёт подтверждён — это не второй случай").toBe(false);
+
+      // **И показ: рассказ по этой же ленте собирается и опознаёт именно второй случай.** Слово ядра у первого и
+      // второго случая одно; различает их прочитанное одобрение, и оно здесь на ленте есть.
+      const env: InterpretEnv = { snapshot: buildDiagSnapshot(), emulated: LOCAL_STAND_EMULATED };
+      const feed = items().flatMap((i) => {
+        const w = parseWireItem(i.stream === "monitor" ? { stream: "monitor", event: i.event } : i.stream === "scenario" ? { stream: "scenario", line: i.line } : { stream: "console", line: i.line });
+        return w === undefined ? [] : [interpret(w, env)];
+      });
+      const mine = splitRuns(feed).find((r) => r.items.some((x) => isOutcomeRead(x) && x.ids?.op_ref === lastRead.ref))!;
+      expect(mine, "прогон с прочитанной операцией в ленте не найден").toBeDefined();
+      expect(mine.items.some((x) => x.purchaseState === SETTLING_STATE), "состояния расчёта в прогоне нет — случай не отличить от первого").toBe(true);
+      const story = storyOf(mine.items)!;
+      expect(story, "лента живого прогона есть, а рассказа по ней нет").toBeDefined();
+      expect(story.case).toBe("settlement_unknown");
+      for (const lang of ["ru", "en"] as const) {
+        expect(story.title[lang], lang).not.toBe("");
+        expect(story.events.length, lang).toBeGreaterThan(0);
+      }
+      expect(story.events).toContainEqual(mine.items.find(isCoreWord)!.phrase);
+
+      // Числа прогона — в вывод: итог задачи записывается измеренным, а не пересказанным.
+      console.info(`[settlement_unknown] граница ${String(BORDER_SEC)} с · GET за прогон ${String(reads.length)} · от одобрения до последнего GET ${waitedSec.toFixed(1)} с · статус на границе ${String(lastRead.detail)}`);
+    },
+    (BORDER_SEC + 120) * 1000,
+  );
 });
