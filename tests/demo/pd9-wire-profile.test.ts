@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startDemo, type Demo } from "../../src/demo/run.js";
-import { PAO_CONFIGURATION_PATH } from "../../src/demo/stand.js";
+import { PAO_CONFIGURATION_PATH, RESPONSE_VERIFICATION_GAP } from "../../src/demo/stand.js";
 
 describe("ПД9.3: по проводу идёт полный профиль RFC 9421", () => {
   let demo: Demo;
@@ -39,6 +39,23 @@ describe("ПД9.3: по проводу идёт полный профиль RFC 
 
   afterAll(async () => {
     await demo?.close();
+  });
+
+  it("выключенная проверка подписи ответов названа словами и не может остаться молчащей (условие 2, ПД9.5)", () => {
+    // Пока `verifyResponses` выключен, дыра обязана быть видна в прогоне, а не только в комментарии: зелёный прогон
+    // сам по себе читается как «подпись ответов проверяется».
+    if (!RESPONSE_VERIFICATION_GAP.verifyResponses) {
+      // Причина названа словами и указывает на задачу, которая дыру закрывает, — иначе «временно» становится вечным.
+      expect(RESPONSE_VERIFICATION_GAP.why).toContain("agentic-buyer-ref#130");
+      expect(RESPONSE_VERIFICATION_GAP.why).toContain("НЕ проверяется");
+      // И вторая половина профиля при этом обязана быть включена: выключить обе — значит остаться на прежнем профиле.
+      expect(RESPONSE_VERIFICATION_GAP.signRequests).toBe(true);
+    } else {
+      // Дыра закрыта (кирпич ПД9.5 исполнен) — тогда и запись о ней, и предупреждение в stderr обязаны уйти, иначе
+      // стенд будет пугать несуществующим. Проверка краснеет ровно на этом, а не «когда-нибудь вспомним».
+      const src = readFileSync(join(dirname(new URL(import.meta.url).pathname), "../../src/demo/stand.ts"), "utf8");
+      expect(src, "verifyResponses включён, а предупреждение о дыре осталось в сборке").not.toContain("RESPONSE_VERIFICATION_GAP.why");
+    }
   });
 
   it("адрес конфигурации сборки совпадает с адресом, по которому ходит ядро агента", () => {
