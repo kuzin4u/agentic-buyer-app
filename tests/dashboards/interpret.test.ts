@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readPaoYaml } from "../support/pao-copy.js";
 import { JOURNAL_FIELDS, type JournalEntry } from "agentic-buyer-ref/src/agent/journal/index.js";
 import { PURCHASE_STATES, STOP_CAUSES } from "agentic-buyer-ref/src/agent/pipeline/machine.js";
 import { PLATFORM_EVENT_TYPES, type Confirmation, type OperationStatus } from "agentic-buyer-ref/src/shared/domain.js";
@@ -327,7 +328,9 @@ describe("интерпретатор: квалификация по правил
     expect(bothWays, "перечень состояний операции разошёлся с типом ядра").toBe(true);
     // Но типовая проверка краснеет только у `tsc`, а в прогоне всегда истинна — поэтому **и измерение**: перечень
     // статусов операции есть в копии протокола ПАО, которую ядро везёт с собой (замечание № 7 ревью к `Г5.2д`).
-    const pao = readFileSync("node_modules/agentic-buyer-ref/docs/core/protocol/agent-protocol.v1.4.0.yaml", "utf8");
+    // Копия ищется по образцу, а не по номеру версии в имени (кирпич ПД9.4): переход ядра на 1.5.0 ронял эту проверку
+    // `ENOENT`-ом, то есть она краснела от выпуска, а не от расхождения перечней.
+    const pao = readPaoYaml();
     // Якорь — схема операции: в протоколе есть и другие `status` (у поручения — `ACTIVE`, `EXPIRED`, `REVOKED`), и без
     // якоря сверка шла бы с чужим перечнем.
     expect(pao, "схемы Operation в копии протокола ПАО нет").toContain("\n    Operation:\n");
@@ -428,11 +431,27 @@ describe("интерпретатор: квалификация по правил
     // самом реестре продавца. Перечень мест — не рукописный предел, а то, что видно в коде ядра: появится новое место
     // — строка покраснеет, и правило придётся пересмотреть, а не обойти.
     const allowed = new Set([`${CORE}/declines/merchant.ts`, `${CORE}/adapters/shops/codes.ts`]);
+    // Омонимы (кирпич ПД9.4). С переходом ядра на подпись RFC 9421 код `KEY_UNKNOWN` появился и на стороне **подписи**
+    // (`signatures-9421.ts`: «источник ключей Платформы не задан») — тот же текст, другой предмет: там он про ключ
+    // Платформы, а не про ответ витрины. Поиск по тексту различить их не может по построению, поэтому место названо
+    // отдельным перечнем — и **не просто внесено в `allowed`**: для него проверяется, что код не употреблён как
+    // причина журнальной записи. Иначе послабление сняло бы ровно ту защиту, ради которой проверка стоит.
+    const homonyms = new Map([[`${CORE}/adapters/pao/signatures-9421.ts`, "KEY_UNKNOWN"]]);
+    for (const [file, code] of homonyms) {
+      const text = readFileSync(file, "utf8");
+      expect(text, `омоним ${code} исчез из ${file} — перечень омонимов устарел`).toContain(code);
+      // Признак употребления «как код проверки подписи, а не как причина записи»: рядом стоит `ok: false, code:`
+      // результата проверки, и нет записи журнала с этим кодом в `reason`.
+      expect(text, `${code} в ${file} ушёл в причину журнальной записи — это уже не омоним`).not.toMatch(
+        new RegExp(`reason:\\s*"${code}"|reason:\\s*'${code}'`),
+      );
+    }
     for (const code of merchantOnly) {
       const found = execFileSync("grep", ["-rlF", code, CORE], { encoding: "utf8" })
         .split("\n")
         .filter((p) => p !== "");
-      expect(found.filter((p) => !allowed.has(p)), `код продавца ${code} встречается в ядре вне стороны продавца`).toEqual([]);
+      const unexpected = found.filter((p) => !allowed.has(p) && homonyms.get(p) !== code);
+      expect(unexpected, `код продавца ${code} встречается в ядре вне стороны продавца`).toEqual([]);
     }
     // **Привязка к типу — сильнее любого поиска по тексту.** Поле `reason` записи журнала у ядра типизировано
     // `JournalCode`, и кода витрины в этом типе нет: присваивание ниже не скомпилируется, как только ядро впустит код
