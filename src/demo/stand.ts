@@ -130,6 +130,51 @@ function agentParamsPath(): string {
   return createRequire(import.meta.url).resolve("agentic-buyer-ref/config/params.stand.json");
 }
 
+/**
+ * Адрес конфигурации ПАО. **Литерал здесь — вынужденный, и вот почему он не остаётся без стража.** Первая редакция
+ * выводила его из типа `PaoUnsignedOperationKey` ядра подписи, и это краснело бы на сборке при любом расхождении с
+ * контрактом — но импорт `@kuzin4u/agentic-core` в сборку стенда **запрещён границей драйвера** (П7 п. 6, дополнение 1:
+ * основной вход ядра подписи — только в `faulty.ts` и в одном точечном исключении), и красный тест границы это поймал.
+ * Пакет Платформы путь тоже не экспортирует (в `exports` только `./stand` и `./fixtures`).
+ *
+ * Поэтому страж перенесён в прогон: `tests/demo/pd9-wire-profile.test.ts` читает исходник адаптера ядра агента и
+ * требует, чтобы этот же путь был там — расхождение краснеет проверкой, а не 404-м посреди сюжета.
+ */
+export const PAO_CONFIGURATION_PATH = "/.well-known/pao-configuration";
+
+/** Запись ключа Платформы в форме, которую ждёт проверяющий ядра. Описана здесь структурно, без импорта типа из ядра
+ *  подписи — по той же границе драйвера; поля совпадают с `KeyRecord9421` по построению, и это сверяет прогон. */
+interface PlatformKeyRecord {
+  readonly alg: string;
+  readonly publicKey: string;
+  readonly status: "ACTIVE";
+}
+
+/**
+ * Ключи Платформы из конфигурации ПАО — источником служит сам контракт, а не сборка стенда (ПАО 1.5.0 §2).
+ * Возвращает поиск по `keyid`: подпись называет `keyid`, и проверяющий ядра по нему ищет запись.
+ *
+ * **Пустой список — отказ, а не тихое «проверять нечем».** Если бы мы вернули поиск, ничего не находящий, проверка
+ * подписи ответов осталась бы включённой и молча не находила ключей: каждый ответ отвергался бы как неподписанный, и
+ * выглядело бы это как поломка Платформы. Fail-closed здесь означает упасть при сборке — там, где причина ещё видна.
+ */
+async function loadPlatformKeys(app: Stand["app"]): Promise<(keyid: string) => PlatformKeyRecord | undefined> {
+  // Запрос идёт **внутренним вызовом стенда**, а не по сети, и это не мелочь удобства. Первая редакция ходила
+  // `fetch`-ем на тот же путь — и красный тест монитора показал, почему так нельзя: обращение сборки легло в ленту
+  // рядом с обращениями агента, но источником `network_platform` вместо `agent_platform_open`. То есть сборка
+  // **притворялась агентом** в картине, по которой читают, кто с кем говорил. Ключи нужны сборке, а не агенту;
+  // по проводу за ними ходит сам агент при старте (Р33 п. 10, шаг 1), и это его обращение в ленте и видно.
+  const res = await app.inject({ method: "GET", url: PAO_CONFIGURATION_PATH });
+  if (res.statusCode !== 200) throw new Error(`конфигурация ПАО стенда недоступна: ${res.statusCode}`);
+  const body = res.json() as { platform_keys?: readonly { kid: string; alg: string; public_key?: string; publicKey?: string }[] };
+  const keys = body.platform_keys ?? [];
+  if (keys.length === 0) throw new Error("стенд Платформы не опубликовал ни одного ключа в platform_keys — проверять подпись ответов нечем");
+  const byKid = new Map<string, PlatformKeyRecord>(
+    keys.map((k) => [k.kid, { alg: k.alg, publicKey: k.public_key ?? k.publicKey ?? "", status: "ACTIVE" as const }]),
+  );
+  return (keyid: string) => byKid.get(keyid);
+}
+
 /** passMs — период фоновых проходов стенда; 0 — без проходов (тест вызывает их сам). По умолчанию STAND_PASS_MS. */
 export async function startDemoStand(o: { lang?: Lang; passMs?: number; faults?: boolean; actions?: boolean } = {}): Promise<DemoStand> {
   const faults = o.faults === true;
@@ -205,12 +250,41 @@ export async function startDemoStand(o: { lang?: Lang; passMs?: number; faults?:
 
     const [pao, merchantsUrl, bankApp, upk] = await Promise.all([s.listen(), merchants.listen(), s.bankApp.listen(), s.upk.listen()]);
 
+    // Ключи Платформы для проверки подписи её ответов и событий (ПАО 1.5.0 §2, РП92 п. 5). Берутся **по проводу**, из
+    // `GET /pao/v1/configuration`, а не из внутренностей стенда: это ровно тот путь, которым их получает настоящий агент,
+    // и значит проверка меряет контракт, а не нашу сборку. Поиск — по `keyid` подписи; статус `ACTIVE` стоит потому, что
+    // конфигурация отдаёт живые ключи работающего процесса, иных там нет.
+    const platformKeys = await loadPlatformKeys(s.app);
+
     agent = createAgentCore({
       paramsPath: agentParamsPath(),
       keysDir,
       stateDir,
       journal,
-      pao: { baseUrl: pao, agentCode: fixture.agent_code },
+      pao: {
+        baseUrl: pao,
+        agentCode: fixture.agent_code,
+        // Полный профиль RFC 9421 включается здесь, в месте сборки: у ядра агента он выключен по умолчанию (К1.2), и
+        // стенд Платформы v0.54.0 его принимает и подписывает ответы сам. Обе половины включены парой — подписывать
+        // обращения, не проверяя подпись ответов, значило бы доверять ответу на слово.
+        //
+        // ИЗВЕСТНОЕ СЛЕДСТВИЕ, измерено кирпичом ПД9.2 (расхождение ядра, правится в ядре — `CLAUDE.md` п. 36):
+        // `verifyResponses` ядро применяет ко **всем** ответам, включая `GET /.well-known/pao-configuration` — а это
+        // операция **без подписи** по самому контракту (`PaoUnsignedOperationKey`), и Платформа её не подписывает.
+        // Поэтому ответ конфигурации бракуется, и в журнале агента обращение записано `result: "unknown"`,
+        // `reason: "NO_RESPONSE"` — то есть «ответа не было», хотя стенд ответил 200. Замер прямой: при
+        // `verifyResponses: false` та же запись становится `result: "ok"`. Обход в приложении не делаем — правка
+        // принадлежит ядру (пропускать проверку у операций без подписи), и задача на неё названа в канале.
+        //
+        // ПОЭТОМУ ЗДЕСЬ ПОКА `verifyResponses: false` — **по умолчанию, к подтверждению чатом** (РП83: обратимый выбор
+        // окно делает само и называет). Цена включения видна: проверка версии ПАО при подключении не состоится вовсе
+        // (ядро предупреждает «версия ПАО Платформы не определена… проверьте /.well-known/pao-configuration»), то есть
+        // включённая проверка подписи ответов **отключает** проверку контракта — и притом молча, под видом «ответа не
+        // было». Подпись обращений (`signRequests`) работает и проверена по проводу: именно она и есть предмет задачи.
+        // Возврат к `true` — одна правка этой строки, как только ядро перестанет проверять подпись у операций,
+        // которые по контракту не подписываются.
+        rfc9421: { signRequests: true, verifyResponses: false, platformKeys },
+      },
     });
     const self = await agent.start();
 

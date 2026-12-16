@@ -11,7 +11,7 @@ import { DemoScenarios, INTENT_CARD, INTENT_CARD_UPK, moreScenarios } from "./sc
 import { pultActions } from "./pult-actions.js";
 import { startMonitorServer, type MonitorServer } from "./server.js";
 import { TRAINING_MERCHANTS } from "./shops.js";
-import { startDemoStand, type DemoStand } from "./stand.js";
+import { PAO_CONFIGURATION_PATH, startDemoStand, type DemoStand } from "./stand.js";
 
 export interface DemoOptions {
   brandPath?: string;
@@ -64,7 +64,12 @@ export async function startDemo(o: DemoOptions = {}): Promise<Demo> {
     });
     scenarios = sc;
     const b = new MonitorBus({
-      calls: () => stand.stand.calls(),
+      // Лента показывает **разговор** агента, Платформы и витрин, а не всякое обращение к стенду. Служебное чтение
+      // конфигурации самой сборкой (ключи Платформы для проверки подписи ответов, `loadPlatformKeys` в `stand.ts`)
+      // разговором не является: это внутренний вызов (`source !== "network"`), и в ленте он лёг бы рядом с обращением
+      // агента по тому же открытому адресу, отличаясь только ярлыком источника. Исключается здесь, а не в журнале:
+      // в `stand.calls()` запись остаётся — свидетельство не трогаем, убираем её только из картины разговора.
+      calls: () => stand.stand.calls().filter((c) => !(c.source !== "network" && c.path === PAO_CONFIGURATION_PATH)),
       merchantCalls: () => stand.merchantCalls(),
       journal: () => stand.journal.entries,
       listenFeed: (l) => stand.agent.events.listen(l),
