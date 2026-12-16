@@ -3,6 +3,7 @@
 // 19.11, 17:52 п. 1), сверенное с ПАО 1.4.0.
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
+import { readPaoDoc } from "../support/pao-copy.js";
 import { UI_ERROR_STATUS } from "../../src/contract/ui-v1/errors.js";
 import { showingHash, type ShownPayload } from "../../src/contract/ui-v1/shown-hash.js";
 import {
@@ -296,11 +297,11 @@ describe("К1.5: тело ошибки по § 3 — код, класс повт
 });
 
 describe("К1.5: ключ занимает любой окончательный ответ, включая отказ", () => {
-  /** Правило сверено с ПАО 1.4.0 — цитаты в тесте, чтобы расхождение ловилось прогоном, а не перечитыванием. */
-  const PROTOCOL = new URL("../../node_modules/agentic-buyer-ref/docs/core/protocol/AGENT-PROTOCOL.v1.4.md", import.meta.url);
-
-  it("правило совпадает с ПАО 1.4.0 — цитаты протокола на месте", () => {
-    const doc = readFileSync(PROTOCOL, "utf8");
+  /** Правило сверено с копией ПАО, которую везёт ядро, — цитаты в тесте, чтобы расхождение ловилось прогоном, а не
+   *  перечитыванием. Копия ищется по образцу, а не по номеру версии в имени (кирпич ПД9.4): номер устаревает с каждым
+   *  выпуском ядра, и проверка падала бы `ENOENT` вместо разговора о правилах. */
+  it("правило совпадает с копией ПАО, которую везёт ядро, — цитаты протокола на месте", () => {
+    const doc = readPaoDoc();
     expect(doc).toContain("Повтор с тем же ключом и тем же телом возвращает прежний результат");
     expect(doc).toContain("с тем же ключом и другим телом → `IDEMPOTENCY_CONFLICT`");
     // отказ занимает ключ

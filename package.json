@@ -23,20 +23,20 @@
     "demo": "tsx src/demo/main.ts"
   },
   "dependencies": {
-    "@kuzin4u/agentic-core": "git+https://github.com/kuzin4u/agentic-core.git#v0.13.1",
-    "agentic-buyer-ref": "git+https://github.com/kuzin4u/agentic-buyer-ref.git#v0.1.0"
+    "@kuzin4u/agentic-core": "git+https://github.com/kuzin4u/agentic-core.git#v0.14.1",
+    "agentic-buyer-ref": "git+https://github.com/kuzin4u/agentic-buyer-ref.git#ab1e9aa35b6075181e6e2c4da8732cef38be8c48"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@sveltejs/vite-plugin-svelte": "7.3.1",
     "@types/node": "^22.20.5",
-    "agentic-ps-platform": "git+https://github.com/kuzin4u/agentic-ps-platform.git#v0.51.0",
+    "agentic-ps-platform": "git+https://github.com/kuzin4u/agentic-ps-platform.git#v0.54.0",
     "eslint": "^10.12.0",
     "svelte": "5.58.0",
     "tsx": "^4.23.15",
     "typescript": "^5.5.0",
     "typescript-eslint": "^8.71.1",
-    "vite": "8.3.4",
+    "vite": "8.4.4",
     "vitest": "^5.0.3"
   }
 }
