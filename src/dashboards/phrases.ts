@@ -652,6 +652,13 @@ export const CONTROL = {
   "story.events": p("Ход событий", "Course of events"),
   "story.moment": p("Существенный момент", "The essential moment"),
   "story.absent": p("Чего не было", "What did not happen"),
+  // Режим рассказа (Д15): подписи рассказа **любого** прогона. Слова самих шагов сюда не идут — они берутся у ленты
+  // (`run-story.ts`, правило 1), иначе рассказ разошёлся бы с ней при первой правке шага.
+  "run_story.title": p("Рассказ о прогоне", "Run story"),
+  "run_story.expected": p("Чем сюжет обязан кончиться", "How the scenario must end"),
+  "run_story.unknown": p("Паспорта у этого сюжета нет — заявленного итога не с чем сверить", "No passport for this scenario — no declared outcome to compare with"),
+  "run_story.auto": p("За человека отвечал эмулятор клиента «Авто»", "The «Auto» client emulator answered for the human"),
+  "run_story.hidden": p("Служебных записей в рассказ не вошло", "Service records left out of the story"),
   "status.connecting": p("подключение…", "connecting…"),
   "status.open": p("лента подключена", "feed connected"),
   "status.lost": p("связь с сервером стенда потеряна — переподключение…", "the stand server connection was lost — reconnecting…"),
