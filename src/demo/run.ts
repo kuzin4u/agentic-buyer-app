@@ -7,7 +7,7 @@ import { lastCardMerchant, StandFaults } from "./stand-faults.js";
 import { loadSituationTitles } from "./situations.js";
 import { buildDiagSnapshot } from "./diag.js";
 import { t, type Lang } from "./i18n.js";
-import { DemoScenarios, INTENT_CARD, INTENT_CARD_UPK, moreScenarios } from "./scenarios.js";
+import { DemoScenarios, EXPIRY_SEC, INTENT_CARD, INTENT_CARD_UPK, moreScenarios } from "./scenarios.js";
 import { pultActions } from "./pult-actions.js";
 import { startMonitorServer, type MonitorServer } from "./server.js";
 import { TRAINING_MERCHANTS } from "./shops.js";
@@ -133,7 +133,15 @@ export async function startDemo(o: DemoOptions = {}): Promise<Demo> {
       // Экран «Интерпретация» (К1.4): на локальном стенде эмуляторы — банк и продавцы (П2 п. 2).
       // Учебные витрины — по поведению витрины фикстуры стенда (З10): их учебные сбои — так задумано.
       // Часы «Контроля» — те же, что у шины (К2.3б): срок ожидания и время вердикта.
-      dashboards: { emulated: LOCAL_STAND_EMULATED, situations: loadSituationTitles(), training: TRAINING_MERCHANTS, now: () => stand.stand.now() },
+      // `expiryWaitMs` — для сюжета 10, который молчит, пока идёт срок поручения (`П-1`): берётся тот же срок, с каким подняты
+      // сами сюжеты, плюс треть запаса. Без него контролёр через 15 с тишины назвал бы правильный прогон несошедшимся.
+      dashboards: {
+        emulated: LOCAL_STAND_EMULATED,
+        situations: loadSituationTitles(),
+        training: TRAINING_MERCHANTS,
+        now: () => stand.stand.now(),
+        expiryWaitMs: Math.round((o.expirySec ?? EXPIRY_SEC) * 1000 * 1.34),
+      },
       ...(o.lang && { defaultLang: o.lang }),
       ...(o.port !== undefined && { port: o.port }),
       faults: stand.faults,

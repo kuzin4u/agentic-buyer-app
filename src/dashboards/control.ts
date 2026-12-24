@@ -149,6 +149,11 @@ export interface ControlOptions {
   readonly startedAt: Date;
   /** Срок ожидания после начала прогона и после его последней записи, мс; по умолчанию DEFAULT_WAIT_MS. */
   readonly waitMs?: number;
+  /** Сколько молчания позволено сюжету, который ждёт конца срока поручения (`Passport.waitsForMandateExpiry`), мс: срок
+   *  стенда с запасом. Передаёт тот, кто срок задаёт, — демо-стенд или живой тест; на показе это 180 с, в живом тесте 6 с.
+   *  Берётся наибольшим из этой величины и обычного срока, и только для такого сюжета: прочие ждут как прежде, иначе
+   *  настоящий провал зритель увидел бы позже, чем нужно. */
+  readonly expiryWaitMs?: number;
 }
 
 /** Ошибка входа контролёра: нечитаемое время, неверный срок. */
@@ -201,9 +206,11 @@ function longestIncreasing(fs: readonly number[]): Set<number> {
 
 /** Сверка прогона сюжета с паспортом. `list` — интерпретации только этого прогона (порядок не важен). */
 export function control(passport: Passport, list: readonly Interpretation[], o: ControlOptions): ControlResult {
-  // Срок тишины: сначала свой у сюжета (паспорт), потом заданный вызовом, потом умолчание. Сюжет, который нарочно ждёт дольше
-  // умолчания, иначе краснеет посреди правильного прогона — найдено репетицией показа 24.12.2026 (`П-1`), см. `Passport.waitMs`.
-  const waitMs = passport.waitMs ?? o.waitMs ?? DEFAULT_WAIT_MS;
+  // Срок тишины: обычный — заданный вызовом или умолчание; для сюжета, который нарочно ждёт конца срока поручения, — не меньше
+  // срока стенда, который передаёт тот, кто его задаёт. Иначе такой сюжет краснеет посреди правильного прогона: найдено
+  // репетицией показа 24.12.2026 (`П-1`), см. `Passport.waitsForMandateExpiry`.
+  const plain = o.waitMs ?? DEFAULT_WAIT_MS;
+  const waitMs = passport.waitsForMandateExpiry === true && o.expiryWaitMs !== undefined ? Math.max(plain, o.expiryWaitMs) : plain;
   const now = time(o.now, "сейчас");
   const deadline = runDeadline(list, o.startedAt, waitMs);
   const open = now < deadline;

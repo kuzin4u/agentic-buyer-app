@@ -226,24 +226,29 @@ describe("контролёр (К2.2)", () => {
     // поручения (EXPIRY_SEC = 180 с) без единой записи, и при умолчании в 15 с экран «Контроль» с 15-й по 180-ю секунду
     // показывал зрителю rejected 19/21 — «не сошлось» двумя красными пунктами, — хотя прогон шёл правильно и дал в конце 21/21.
     const p10 = PASSPORTS.find((p) => p.no === 10)!;
-    expect(p10.waitMs).toBeGreaterThan(DEFAULT_WAIT_MS);
-    // Срок сюжета 10 обязан накрывать его собственное молчание: срок поручения демо-стенда, и он берётся из стенда, не литералом.
-    expect(p10.waitMs!).toBeGreaterThanOrEqual(EXPIRY_SEC * 1000);
+    // Паспорт объявляет только то, что сюжет ждёт; величину срока он не знает — её задаёт стенд (`expirySec`: 180 с на показе,
+    // 6 с в живом тесте). Первая редакция ставила в паспорт 240 000 мс и уронила живой тест сюжета 10 в CI — см. `А-10` реестра.
+    expect(p10.waitsForMandateExpiry).toBe(true);
+    expect(PASSPORTS.filter((p) => p.waitsForMandateExpiry === true).map((p) => p.no)).toEqual([10]);
 
     // Прогон, где наступила только первая половина пунктов, а дальше сюжет молчит: это и есть середина сюжета 10.
     const half = Math.max(1, Math.ceil(p10.expect.length / 2));
     const part = p10.expect.slice(0, half).flatMap((e, i) => Array.from({ length: e.times ?? 1 }, (_, k) => rec(10 * i + k + 1, e.match)));
+    const expiryWaitMs = EXPIRY_SEC * 1000; // как его передаёт стенд
     const quiet = end(part) + DEFAULT_WAIT_MS + 1000; // тишина дольше умолчания, но короче срока сюжета
 
-    // Своим сроком — сюжет ещё идёт, ни один пункт не назван непринятым.
-    const mid = control(p10, part, { now: new Date(quiet), startedAt: started });
+    // Со сроком от стенда — сюжет ещё идёт, ни один пункт не назван непринятым.
+    const mid = control(p10, part, { now: new Date(quiet), startedAt: started, expiryWaitMs });
     expect(mid.state).toBe("waiting");
     expect(mid.items.every((i) => i.state !== "rejected")).toBe(true);
 
-    // Тот же миг по умолчанию (как было до правки) назывался «не сошлось». Меряем ровно подменой срока, чтобы случай
-    // проверял причину, а не совпадение: тот же паспорт без своего срока.
-    const bare: Passport = { ...p10, waitMs: undefined };
-    const was = control(bare, part, { now: new Date(quiet), startedAt: started, waitMs: DEFAULT_WAIT_MS });
+    // Тот же миг без срока от стенда (как было до правки) назывался «не сошлось». Меряем ровно этой подменой, чтобы случай
+    // проверял причину, а не совпадение.
+    const was = control(p10, part, { now: new Date(quiet), startedAt: started, waitMs: DEFAULT_WAIT_MS });
     expect(was.state).toBe("rejected");
+
+    // И обратное: срок от стенда не продлевает прочие сюжеты — иначе настоящий провал зритель увидел бы позже, чем нужно.
+    const other = control(P1, full(P1).slice(0, 1), { now: new Date(end(full(P1).slice(0, 1)) + DEFAULT_WAIT_MS + 1000), startedAt: started, expiryWaitMs });
+    expect(other.state).toBe("rejected");
   });
 });
