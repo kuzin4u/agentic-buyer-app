@@ -29,6 +29,77 @@
       .map((k) => k + "=" + o[k])
       .join(" ");
 
+  // --- Участники операции (Д16) ---
+  // Роли и таблицы маршрутов приходят данными в блоке i18n: одна таблица на пульт и монитор, на странице её не дублируем.
+  const partiesCfg = cfg.parties || { roles: [], calls: {}, events: {} };
+  const roleByCode = new Map(partiesCfg.roles.map((r) => [r.code, r]));
+
+  /** Строка участников шага: событие ленты или обращение. Неизвестный шаг — null: «участники не определены» и «участников
+   *  нет» на экране различимы (то же правило, что в ядре пульта). */
+  const partiesOf = (what) => {
+    if (Object.prototype.hasOwnProperty.call(partiesCfg.events, what)) return partiesCfg.events[what];
+    if (Object.prototype.hasOwnProperty.call(partiesCfg.calls, what)) return partiesCfg.calls[what];
+    return null;
+  };
+
+  /** Название роли для показа: код и название из таблицы; незнакомый код — сам код, без выдумывания названия. */
+  const roleText = (code) => {
+    const r = roleByCode.get(code);
+    return r ? code + " " + r.title : code;
+  };
+
+  /** Ячейка «Участники»: коды через стрелку хода операции. Только textContent (инвариант 4). */
+  const partiesCell = (what) => {
+    const row = partiesOf(what);
+    const td = document.createElement("td");
+    td.className = "parties";
+    if (!row) return td; // шаг без маршрута — пусто, подсказку несёт полоса
+    td.textContent = row.parties.join(" → ");
+    td.title = row.parties.map(roleText).join(" → ");
+    return td;
+  };
+
+  /** Полоса операции над лентой: название шага и участники с цветом роли; действующего на полосе не выделяем — на мониторе
+   *  шаг показывает сама строка, а выделение «действующего» там, где участники идут по ходу, дублировало бы стрелку. */
+  const band = document.getElementById("band");
+  const bandStep = document.getElementById("band-step");
+  const bandParties = document.getElementById("band-parties");
+  const bandSign = document.getElementById("band-sign");
+
+  function showBand(what) {
+    const row = partiesOf(what);
+    band.hidden = false;
+    bandStep.textContent = what;
+    while (bandParties.firstChild) bandParties.removeChild(bandParties.firstChild);
+    if (!row) {
+      bandSign.textContent = m["band.none"];
+      return;
+    }
+    for (const code of row.parties) {
+      const li = document.createElement("li");
+      li.textContent = roleText(code);
+      const r = roleByCode.get(code);
+      if (r && r.color) li.className = "party party-" + r.color;
+      bandParties.appendChild(li);
+    }
+    const signed = row.signedBy && row.signedBy.length > 0 ? m["band.signed"] + ": " + row.signedBy.join(", ") : m["band.unsigned"];
+    const checked = row.checkedBy && row.checkedBy.length > 0 ? "; " + m["band.checked"] + ": " + row.checkedBy.join(", ") : "";
+    const note = row.note && row.note[lang] ? " — " + row.note[lang] : "";
+    bandSign.textContent = signed + checked + note;
+  }
+
+  // Легенда девяти ролей (Д16 п. 5): заполняется один раз при загрузке; роль вне нынешних маршрутов помечается словами.
+  (function legend() {
+    const list = document.getElementById("legend");
+    if (!list) return;
+    for (const r of partiesCfg.roles) {
+      const li = document.createElement("li");
+      li.textContent = r.code + " — " + r.title + (r.absent ? " (" + m["legend.absent"] + ")" : "");
+      if (r.color) li.className = "party party-" + r.color;
+      list.appendChild(li);
+    }
+  })();
+
   function addEvent(e) {
     const tr = document.createElement("tr");
     tr.className = "cls-" + e.cls;
@@ -38,6 +109,8 @@
     const what = cell(e.what, "what");
     what.title = e.what; // путь в одну строку, полный — во всплывающей подсказке (поправка владельца (в))
     tr.appendChild(what);
+    tr.appendChild(partiesCell(e.what));
+    showBand(e.what); // полоса показывает последнюю пришедшую запись: лента добавляется сверху
     tr.appendChild(cell(e.status));
     // Код — как есть; пояснение из словаря: сначала уточнённое (code.<КОД>.<чей предел>), иначе общее (code.<КОД>).
     const note = e.code ? (e.codeDetail && m["code." + e.code + "." + e.codeDetail]) || m["code." + e.code] : undefined;

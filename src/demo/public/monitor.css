@@ -64,3 +64,21 @@ tr.cls-other td.cls { color: var(--c-other); }
 #console li.warn, #console li.step.warn { color: var(--c-decline); }
 .empty { color: #888; }
 .status { color: var(--c-decline); font-weight: 600; }
+
+/* Участники операции (Д16): цвета девяти ролей — по постановке. Полоса и легенда — списки, цвет несёт класс роли. */
+#band { margin: 0 0 .75rem; padding: .5rem .75rem; border: 1px solid #d0d7de; border-radius: 6px; }
+#band h3 { margin: 0 0 .25rem; font-size: 1rem; }
+#band-step { margin: 0 0 .25rem; font-family: ui-monospace, monospace; }
+#band-parties, #legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+#band-sign { margin: .35rem 0 0; color: #57606a; }
+.party { padding: .1rem .45rem; border-radius: 999px; border: 1px solid currentColor; font-size: .9em; }
+.party-violet { color: #6f42c1; }
+.party-lilac { color: #a371f7; }
+.party-pink { color: #bf3989; }
+.party-sky { color: #0969da; }
+.party-yellow { color: #9a6700; }
+.party-teal { color: #0f766e; }
+.party-blue { color: #0a3069; }
+.party-orange { color: #bc4c00; }
+.party-green { color: #1a7f37; }
+td.parties { white-space: nowrap; }

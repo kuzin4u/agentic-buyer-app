@@ -13,11 +13,50 @@ import type { Interpretation, Kind, Role, Stage, Texts, TxIds } from "../dashboa
 import { LABELS } from "../dashboards/phrases.js";
 import type { WireLang } from "../dashboards/wire.js";
 import { buildTxModel, type TxOutcomeKind } from "./tx.js";
+import { partiesForRef, type PartyCode } from "../dashboards/parties.js";
 
 /** Сколько последних записей показывают ленты (страница и так листает; модель транзакций — по всем записям ленты экранов). */
 export const FEEDS_ROWS = 200;
 /** Пересчёт не чаще раза в N мс: пачка шины (200 мс) — одно сообщение странице. */
 export const FEEDS_DEBOUNCE_MS = 200;
+
+/**
+ * Участники шага в хронике (Д16 п. 3). `from` → `to` — «кто кому передал»: ход операции берётся из `parties`, где порядок
+ * задан как порядок хода, поэтому `from` — первый участник, `to` — второй. Третьи и далее (реестродержатель, банк-поручитель,
+ * торговец у расчёта) в стрелку не входят, но остаются в `rest`: они участники операции, а не звенья передачи, и склеивать
+ * их в цепочку значило бы придумать передачу, которой на маршруте нет.
+ *
+ * `to` может не быть: у маршрута с единственным участником передавать некому.
+ */
+export interface PlainParties {
+  readonly from: PartyCode;
+  readonly to?: PartyCode;
+  readonly rest: readonly PartyCode[];
+  /** Пусто — на маршруте подписи нет (канал процессинга mTLS, чтение витрины): это факт стенда, а не пропуск. */
+  readonly signedBy: readonly PartyCode[];
+  readonly checkedBy: readonly PartyCode[];
+  /** Пояснение «чем подписано / как проверено» ru-en, если оно у маршрута есть. */
+  readonly note?: Readonly<Record<"ru" | "en", string>>;
+}
+
+/**
+ * Участники шага по `ref` записи — для строки хроники. Открыто наружу: тот же разбор нужен монитору стенда (К5), а две
+ * копии правила «первый — отправитель, второй — получатель» разошлись бы.
+ */
+export function plainParties(ref: string): PlainParties | undefined {
+  const row = partiesForRef(ref);
+  if (!row) return undefined;
+  const [from, to, ...rest] = row.parties;
+  if (from === undefined) return undefined;
+  return {
+    from,
+    ...(to !== undefined && { to }),
+    rest,
+    signedBy: row.signedBy ?? [],
+    checkedBy: row.checkedBy ?? [],
+    ...(row.note && { note: row.note }),
+  };
+}
 
 export interface PlainRow {
   readonly seq: number;
@@ -28,6 +67,9 @@ export interface PlainRow {
   readonly stage: Stage;
   readonly phrase: Texts;
   readonly tx?: string;
+  /** Участники шага (Д16 п. 3): «кто → кому», подписал, проверил. Нет — у записи нет маршрута (шаг сюжета, строка журнала
+   *  агента): строка показывается как прежде, без участников, а не с пустыми полями. */
+  readonly parties?: PlainParties;
 }
 
 export interface BusRow {
@@ -73,7 +115,8 @@ export function feedsView(items: readonly Interpretation[], rows = FEEDS_ROWS): 
   const bus: BusRow[] = [];
   for (const r of last) {
     const tx = txOf.get(r.seq);
-    plain.push({ seq: r.seq, at: r.at, actor: r.actor, emulated: r.emulated, kind: r.kind, stage: r.stage, phrase: r.phrase, ...(tx !== undefined && { tx }) });
+    const parties = plainParties(r.ref);
+    plain.push({ seq: r.seq, at: r.at, actor: r.actor, emulated: r.emulated, kind: r.kind, stage: r.stage, phrase: r.phrase, ...(tx !== undefined && { tx }), ...(parties && { parties }) });
     bus.push({
       seq: r.seq,
       at: r.at,

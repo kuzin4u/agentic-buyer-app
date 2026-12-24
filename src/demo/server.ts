@@ -10,6 +10,8 @@ import { parseBrand, type Brand } from "../brand.js";
 import { createInterpretFeed, type FeedEvent, type InterpretFeed } from "../dashboards/feed.js";
 import type { Role } from "../dashboards/interpret.js";
 import { localStandSource } from "../dashboards/source.js";
+// Д16: девять ролей и участники маршрутов — одна таблица на пульт и монитор (`src/dashboards/parties.ts`).
+import { CALL_PARTIES, EVENT_PARTIES, PARTIES } from "../dashboards/parties.js";
 import { INSTANCE_HEADER, STAND_LOG_HEADER, type DiagSnapshot } from "../dashboards/wire.js";
 import type { BusItem, MonitorBus } from "./bus.js";
 import { isStandFaultBy, isStandFaultTest, type StandFaultBy, type StandFaultResult, type StandFaultTest } from "./stand-faults.js";
@@ -171,7 +173,9 @@ function page(lang: Lang, o: MonitorServerOptions, brand: Brand, hasLogo: boolea
   const link = (href: string, label: string, badge: string) =>
     `<li><a href="${escapeHtml(href)}" target="_blank" rel="noopener">${label}</a> ${badge}</li>`;
   const other: Lang = lang === "ru" ? "en" : "ru";
-  const cols = (["col.time", "col.class", "col.source", "col.what", "col.status", "col.code", "col.amount", "col.ids"] as const)
+  // Колонка «Участники» (Д16 п. 4) стоит после «Что»: участники — свойство маршрута, и читать их рядом с ним, а не в конце
+  // строки за суммой и идентификаторами.
+  const cols = (["col.time", "col.class", "col.source", "col.what", "col.parties", "col.status", "col.code", "col.amount", "col.ids"] as const)
     .map((k) => `<th>${e(k)}</th>`)
     .join("");
   return `<!doctype html>
@@ -246,6 +250,13 @@ ${
   <section>
     <h2>${e("monitor.title")}</h2>
     <p id="status" class="status" hidden></p>
+    <!-- Полоса операции над лентой (Д16 п. 4): название шага и его участники; заполняется monitor.js по последней записи. -->
+    <div id="band" hidden>
+      <h3>${e("band.title")}</h3>
+      <p id="band-step"></p>
+      <ol id="band-parties"></ol>
+      <p id="band-sign"></p>
+    </div>
     <table id="monitor"><thead><tr>${cols}</tr></thead><tbody></tbody></table>
     <p id="monitor-empty" class="empty">${e("monitor.empty")}</p>
   </section>
@@ -260,8 +271,23 @@ ${
     <ol id="console"></ol>
     <p id="console-empty" class="empty">${e("console.empty")}</p>
   </section>
+  <!-- Легенда девяти ролей (Д16 п. 5): список заполняет monitor.js из данных ниже — названия ролей живут в одной таблице с
+       участниками маршрутов, а не двумя копиями в словарях страниц. -->
+  <section>
+    <h2>${e("legend.title")}</h2>
+    <ol id="legend"></ol>
+  </section>
 </main>
-<script id="i18n" type="application/json">${jsonForScript({ lang, messages: MESSAGES[lang] })}</script>
+<script id="i18n" type="application/json">${jsonForScript({
+      lang,
+      messages: MESSAGES[lang],
+      // Д16: роли и участники маршрутов — данными на страницу; выводятся только через textContent (инвариант 4).
+      parties: {
+        roles: PARTIES.map((p) => ({ code: p.code, title: p.title[lang], color: p.color, ...(p.absent === true && { absent: true }) })),
+        calls: CALL_PARTIES,
+        events: EVENT_PARTIES,
+      },
+    })}</script>
 <script src="/monitor.js"></script>
 </body>
 </html>`;

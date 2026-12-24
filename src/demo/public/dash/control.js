@@ -109,10 +109,54 @@
   // теряла бы блок молча) и, если прогон судится паспортом, блок вердикта.
   function runCard(v) {
     const card = runBody(v);
+    // Режим рассказа (Д15) идёт перед блоком особого случая: сначала весь ход прогона, потом — на что смотреть. Обратный
+    // порядок заставлял бы зрителя читать вывод раньше событий, из которых он сделан.
+    const run = runStoryBlock(v);
+    if (run) card.appendChild(run);
     const story = storyBlock(v);
     if (story) card.appendChild(story);
     if (v.result) card.appendChild(verdictBlock(v));
     return card;
+  }
+
+  /**
+   * Рассказ прогона (Д15): главы по стадиям, в каждой — шаги словами ленты, с участниками и кодом отказа. Все слова
+   * приходят с сервера готовыми парами ru/en, экран своих не придумывает (textContent, инвариант 4).
+   *
+   * Прогон без ключевых шагов блок всё равно получает: пустое место читалось бы как «рассказа нет», тогда как прогон был
+   * и в нём просто не случилось ничего ключевого.
+   */
+  function runStoryBlock(v) {
+    const rs = v.runStory && typeof v.runStory === "object" ? v.runStory : null;
+    if (!rs) return null;
+    const box = el("section", undefined, "run-story");
+    box.appendChild(el("h3", label("run_story.title"), "story-head"));
+    if (rs.expected) box.appendChild(el("p", label("run_story.expected") + ": " + txt(rs.expected), "rs-expected"));
+    else box.appendChild(el("p", label("run_story.unknown"), "rs-expected muted"));
+    if (rs.clientAuto) box.appendChild(el("p", label("run_story.auto"), "rs-auto"));
+    const steps = Array.isArray(rs.steps) ? rs.steps : [];
+    let stage = null;
+    let list = null;
+    for (const s of steps) {
+      // Новая глава — на смену стадии. Возврат в прежнюю стадию даёт вторую главу: так считает и сервер, переставлять
+      // события здесь нельзя (`chaptersOf`, run-story.ts).
+      if (s.stage !== stage) {
+        stage = s.stage;
+        box.appendChild(el("h4", label("stage." + s.stage), "rs-stage"));
+        list = el("ol", undefined, "rs-steps");
+        box.appendChild(list);
+      }
+      const li = el("li", undefined, "rs-step" + (s.kind && s.kind !== "norm" ? " rs-" + s.kind : ""));
+      li.appendChild(el("span", time(s.at) + " ", "muted"));
+      li.appendChild(el("span", txt(s.phrase)));
+      if (s.code) li.appendChild(el("span", " · " + s.code, "rs-code"));
+      if (Array.isArray(s.parties) && s.parties.length > 0) li.appendChild(el("span", " · " + s.parties.join(" → "), "rs-parties"));
+      list.appendChild(li);
+    }
+    // Сколько записей прогона в рассказ не вошло — числом, а не умолчанием: зритель видит, что монитор знает больше.
+    const hidden = (Number(rs.recordsTotal) || 0) - steps.length;
+    if (hidden > 0) box.appendChild(el("p", label("run_story.hidden") + ": " + hidden, "note muted"));
+    return box;
   }
 
   function runBody(v) {
