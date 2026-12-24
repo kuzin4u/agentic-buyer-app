@@ -106,6 +106,16 @@ export function partiesOf(what: string, isEvent: boolean): PartyRow | null {
   return Object.hasOwn(table, what) ? (table[what] as PartyRow) : null;
 }
 
+/**
+ * Участники записи по её `ref` — у записей монитора `ref` равен `what` (шаблон обращения или тип события). События
+ * ищутся первыми: ключи двух таблиц не пересекаются (у обращений в ключе есть метод и путь, у событий — точка), так что
+ * порядок на ответ не влияет, но проверять его дважды дешевле, чем хранить третью таблицу соответствий.
+ * Запись не монитора (шаг сюжета, строка журнала агента) участников не имеет: там нет маршрута — ответ `null`.
+ */
+export function partiesForRef(ref: string): PartyRow | null {
+  return partiesOf(ref, true) ?? partiesOf(ref, false);
+}
+
 /** Определение роли по коду; неизвестный код — `null`. */
 export function partyDef(code: string): PartyDef | null {
   return PARTIES.find((p) => p.code === code) ?? null;
