@@ -70,6 +70,10 @@ export const PULT = {
   "board.jumps": p("Переходы (скачком, по событию)", "Jumps (on event)"),
   "board.no_jumps": p("переходов пока нет", "no jumps yet"),
   "board.more": p("ещё", "more"),
+  // Д16: участники операции на пульте — подпись полосы и легенда девяти ролей.
+  "band.title": p("Участники операции", "Operation parties"),
+  "legend.title": p("Девять ролей", "Nine roles"),
+  "legend.absent": p("в этом прогоне не участвует", "not involved in this run"),
   "col.mandate": p("Поручение", "Mandate"),
   "col.select": p("Подбор", "Selection"),
   "col.cart": p("Корзина", "Cart"),

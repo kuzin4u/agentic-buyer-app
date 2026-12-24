@@ -8,7 +8,8 @@
 import type { Brand } from "../brand.js";
 import type { WireLang } from "../dashboards/wire.js";
 import { ACC1_EXPORT_LABEL, ACC1_EXPORTS, ACC1_TITLE } from "../pult/acc1.js";
-import { BOARD_COLUMNS } from "../pult/board.js";
+import { BOARD_COLUMNS, COLUMN_PARTIES } from "../pult/board.js";
+import { PARTIES } from "../dashboards/parties.js";
 import { rulesForPage } from "../pult/conditions.js";
 import { feedsLabels } from "../pult/feeds.js";
 import { helpForPage } from "../pult/help.js";
@@ -115,6 +116,9 @@ export function pultPage(lang: WireLang, brand: Brand, hasLogo: boolean, o: { fa
     ...(o.faults === true && o.clientAuto !== undefined && { clientAuto: o.clientAuto }),
     // «Отчёт» (П-6.2): заголовок акта и выгрузки — тексты окна Б как есть.
     acc1: { title: ACC1_TITLE[lang], exports: ACC1_EXPORTS.map((f) => ({ format: f, label: ACC1_EXPORT_LABEL[f][lang] })) },
+    // Д16: девять ролей и участники колонок стадий — данными из `src/dashboards/parties.ts` и `src/pult/board.ts`.
+    // Участники самого шага приходят на карточке доски (`BoardCard.parties`), второй раз их сюда не кладём.
+    parties: { roles: PARTIES.map((p) => ({ code: p.code, title: p.title[lang], color: p.color, ...(p.absent === true && { absent: true }) })), columns: COLUMN_PARTIES },
   })}</script>
 <script id="rules89" type="application/json">${jsonForScript(rulesForPage(lang, o.rules))}</script>
 <script src="/pult/focus.js"></script>
