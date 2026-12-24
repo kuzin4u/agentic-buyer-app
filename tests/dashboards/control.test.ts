@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { control, ControlInputError, DEFAULT_WAIT_MS, runDeadline, splitRuns } from "../../src/dashboards/control.js";
 import type { Interpretation } from "../../src/dashboards/interpret.js";
 import { PASSPORTS, type Match, type Passport } from "../../src/dashboards/passports.js";
+import { EXPIRY_SEC } from "../../src/demo/scenarios.js";
 
 const T0 = Date.parse("2026-11-09T12:00:00.000Z");
 const W = 5000;
@@ -218,5 +219,52 @@ describe("контролёр (К2.2)", () => {
     expect(DEFAULT_WAIT_MS).toBeGreaterThanOrEqual(2 * window);
     const list = full(P1);
     expect(control(P1, list, { now: new Date(end(list) + window), startedAt: started }).state).toBe("waiting");
+  });
+
+  it("П-1: сюжет, который нарочно молчит дольше умолчания, не краснеет посреди правильного прогона — срок берётся из паспорта", () => {
+    // Найдено репетицией показа на Mac 24.12.2026, замером живого стенда, а не рассуждением: сюжет 10 ждёт конца срока
+    // поручения (EXPIRY_SEC = 180 с) без единой записи, и при умолчании в 15 с экран «Контроль» с 15-й по 180-ю секунду
+    // показывал зрителю rejected 19/21 — «не сошлось» двумя красными пунктами, — хотя прогон шёл правильно и дал в конце 21/21.
+    const p10 = PASSPORTS.find((p) => p.no === 10)!;
+    // Паспорт называет только запись, которая паузу НАЧИНАЕТ; величину срока задаёт стенд (`expirySec`: 180 с на показе, 6 с в
+    // живом тесте). Две прежние редакции были неверны, и обе ошибки названы: число 240 000 мс в паспорте уронило живой тест
+    // сюжета 10 в CI (`А-10`), а признак «сюжет ждёт» продлевал срок и после последней записи, из-за чего зритель не увидел бы
+    // зелёного в конце (ревью чата 17:17, `А-5`) — обе ниже измерены, а не упомянуты.
+    expect(p10.expiryPause).toEqual({ from: "expiry.wait", until: "expiry.attempt" });
+    expect(PASSPORTS.filter((p) => p.expiryPause !== undefined).map((p) => p.no)).toEqual([10]);
+
+    const expiryWaitMs = EXPIRY_SEC * 1000; // как его передаёт стенд
+    const half = Math.max(1, Math.ceil(p10.expect.length / 2));
+    const before = p10.expect.slice(0, half).flatMap((e, i) => Array.from({ length: e.times ?? 1 }, (_, k) => rec(10 * i + k + 1, e.match)));
+    // Пауза идёт: запись о её начале есть, записи о конце ещё нет. Нарочно добавлено служебное чтение мандата ПОСЛЕ записи о
+    // начале — ровно то, из-за чего первая редакция правки не работала вживую (она требовала, чтобы начало было последним).
+    const pausing = [...before, rec(900, { stream: "scenario", ref: "expiry.wait" }), rec(901, { stream: "monitor", ref: "GET /pao/v1/mandates/{mandate_id}" })];
+    const quiet = end(pausing) + DEFAULT_WAIT_MS + 1000; // тишина дольше умолчания, но короче срока сюжета
+
+    // (1) В середине паузы — «ждёт», ни один пункт не назван непринятым.
+    const mid = control(p10, pausing, { now: new Date(quiet), startedAt: started, expiryWaitMs });
+    expect(mid.state).toBe("waiting");
+    expect(mid.items.every((i) => i.state !== "rejected")).toBe(true);
+
+    // (2) Тот же миг без срока от стенда (как было до правки) назывался «не сошлось»: случай меряет причину, а не совпадение.
+    expect(control(p10, pausing, { now: new Date(quiet), startedAt: started, waitMs: DEFAULT_WAIT_MS }).state).toBe("rejected");
+
+    // (3) Попытка после срока пришла — пауза кончилась, и зелёное наступает через обычные 15 с, а не через срок стенда.
+    // Это ровно то, что продлённый на весь прогон срок сломал бы: зритель не увидел бы зелёного ещё минуты.
+    // Полный прогон по паспорту (каждый пункт нужное число раз, в порядке паспорта), а пауза — записью посередине: дублировать
+    // пункты нельзя, иначе сработает «слишком много» и случай покраснел бы не по той причине.
+    // Пауза закрыта записью `until` — той самой, которой сюжет её и закрывает вживую.
+    const done = [...full(p10), rec(900, { stream: "scenario", ref: "expiry.wait" }), rec(2000, { stream: "scenario", ref: "expiry.attempt" })];
+    const after = control(p10, done, { now: new Date(end(done) + DEFAULT_WAIT_MS + 1), startedAt: started, expiryWaitMs });
+    expect(after.state).toBe("accepted");
+    expect(after.items.filter((i) => i.state !== "accepted")).toEqual([]);
+
+    // (4) Попытка после срока так и не пришла — прогон закрывается отказом, а не ждёт вечно.
+    const never = control(p10, pausing, { now: new Date(end(pausing) + expiryWaitMs + 1), startedAt: started, expiryWaitMs });
+    expect(never.state).toBe("rejected");
+
+    // (5) Срок от стенда не продлевает прочие сюжеты: у них названной паузы нет.
+    const one = full(P1).slice(0, 1);
+    expect(control(P1, one, { now: new Date(end(one) + DEFAULT_WAIT_MS + 1000), startedAt: started, expiryWaitMs }).state).toBe("rejected");
   });
 });

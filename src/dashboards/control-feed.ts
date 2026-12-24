@@ -87,6 +87,9 @@ export interface ControlFeedOptions {
   readonly waitMs?: number;
   /** Период пересчёта по таймеру, пока у прогонов идёт срок; 0 — без таймера (тест вызывает пересчёт сам). */
   readonly tickMs?: number;
+  /** Сколько молчания позволено сюжету, который ждёт конца срока поручения, мс: срок стенда с запасом (`П-1`).
+   *  Передаёт тот, кто срок задаёт; прочих сюжетов не касается. */
+  readonly expiryWaitMs?: number;
 }
 
 export function createControlFeed(feed: InterpretFeed, o: ControlFeedOptions): ControlFeed & { recompute(): void } {
@@ -103,7 +106,11 @@ export function createControlFeed(feed: InterpretFeed, o: ControlFeedOptions): C
   const recompute = () => {
     const now = o.now();
     const runs = splitRuns([...items.values()]);
-    const results = runs.map((r) => (r.passport ? control(r.passport, r.items, { now, startedAt: r.startedAt, waitMs }) : undefined));
+    const results = runs.map((r) =>
+      r.passport
+        ? control(r.passport, r.items, { now, startedAt: r.startedAt, waitMs, ...(o.expiryWaitMs !== undefined && { expiryWaitMs: o.expiryWaitMs }) })
+        : undefined,
+    );
     // Срок прогона без паспорта — по тому же правилу, что у контролёра: от последней записи, а не от метки (ревью К2.3б № 6,
     // П-4.3); прогон «ПР» длинный, и от метки пометка раннего запуска у следующего вставала ложно или не вставала.
     const deadlines = runs.map((r, i) => (results[i] ? Date.parse(results[i]!.deadline) : runDeadline(r.items, r.startedAt, waitMs)));
