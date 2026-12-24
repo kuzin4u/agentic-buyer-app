@@ -16,6 +16,8 @@ import type { Interpretation } from "./interpret.js";
 import type { Texts } from "./passports.js";
 import { CONTROL } from "./phrases.js";
 import { storyOf, type Story } from "./story.js";
+// Рассказ прогона (Д15) — у каждого прогона, рядом с особым случаем.
+import { runStory, type RunStory } from "./run-story.js";
 import type { WireLang } from "./wire.js";
 
 export type Decision = "accepted" | "rejected";
@@ -54,6 +56,11 @@ export interface RunView {
    *  остановке с неподтверждённым итогом (`storyOf`); срок прогона в условие не входит — пока ядро не сказало, случая
    *  нет, а сказало — срок вышел у него (находка № 9 пятого ревью: комментарий описывал снятое условие). */
   readonly story?: Story;
+  /** Рассказ прогона (Д15): ход событий у **каждого** прогона, а не только у опознанного случая. Поле отдельное от
+   *  `story` нарочно: `story` появляется по слову ядра и говорит о существенном моменте, а `runStory` — обо всём ходе.
+   *  Сливать их значило бы показывать особый случай там, где ядро о нём не говорило; особый случай входит в рассказ своим
+   *  полем (`RunStory.special`), так что на экране они не спорят. */
+  readonly runStory: RunStory;
 }
 
 /** `epoch` — поколение ленты: новое при создании и при перезапуске источника (номера seq начинаются заново). Экран шлёт
@@ -110,6 +117,7 @@ export function createControlFeed(feed: InterpretFeed, o: ControlFeedOptions): C
       const story = storyOf(r.items);
       return {
         ...(story && { story }),
+        runStory: runStory(r),
         ...(fault && { fault }),
         ...(r.clientAuto && { clientAuto: true as const }),
         key: r.startSeq,

@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Interpretation } from "../../src/dashboards/interpret.js";
-import { CONTROL, PHRASES, SCREEN, STORY } from "../../src/dashboards/phrases.js";
+import { CONTROL, LABELS, PHRASES, SCREEN, STORY } from "../../src/dashboards/phrases.js";
 import { absentKeysOf } from "../../src/dashboards/story.js";
 import { interpretPage } from "../../src/demo/dash.js";
 
@@ -227,7 +227,16 @@ function controlScreen(lang: "ru" | "en") {
   const nodes: Record<string, Node> = {};
   for (const id of ["runs", "empty", "status", "status-icon", "conn"]) nodes[id] = new Node("div", id);
   nodes["i18n"] = new Node("script", "i18n");
-  nodes["i18n"]!.textContent = JSON.stringify({ lang, labels: Object.fromEntries(Object.entries(CONTROL).map(([k, v]) => [k, v[lang]])) });
+  // Словарь собирается тем же составом, что кладёт страница (`dash-control.ts`): `CONTROL` плюс названия стадий
+  // `stage.<стадия>` из общего словаря — их просит рассказ прогона (Д15) главами. Возьми здесь только `CONTROL`, и тест
+  // показывал бы главы без названий, то есть проверял бы не то, что видит зритель.
+  nodes["i18n"]!.textContent = JSON.stringify({
+    lang,
+    labels: {
+      ...Object.fromEntries(Object.entries(CONTROL).map(([k, v]) => [k, v[lang]])),
+      ...Object.fromEntries(Object.entries(LABELS.stage).map(([k, v]) => [`stage.${k}`, v[lang]])),
+    },
+  });
   let es: { onmessage?: (m: { data: string }) => void; onerror?: () => void } = {};
   const posts: unknown[] = [];
   const document = { getElementById: (id: string) => nodes[id] ?? null, createElement: (tag: string) => new Node(tag) };
@@ -373,6 +382,58 @@ describe("скрипт экрана «Контроль» (К2.3б)", () => {
       expect(empty.all().some((n) => n.className === "story")).toBe(false);
       expect(empty.text()).not.toContain(CONTROL["story.moment"][lang]);
       expect(empty.text()).toContain(CONTROL["no.passport"][lang]);
+    });
+
+    // Д15, находка 2 ревью `8027215481`: «прогон показывается человеку» держится случаем, а не словом в коммите.
+    it(`${lang}: режим рассказа — главы по стадиям словами ленты, участники, код отказа, счёт невошедших записей`, () => {
+      const s = controlScreen(lang);
+      const runStory = {
+        name: "intent",
+        title: { ru: "1. Подпись поручения", en: "1. Mandate signature" },
+        known: true,
+        expected: { ru: "поручение подписано", en: "mandate signed" },
+        clientAuto: true,
+        recordsTotal: 5,
+        steps: [
+          { seq: 1, at: "2026-11-09T12:00:01.000Z", phrase: { ru: "агент создал поручение", en: "agent created a mandate" }, stage: "mandate", kind: "norm", parties: ["АГ", "ПС", "РД"] },
+          { seq: 2, at: "2026-11-09T12:00:02.000Z", phrase: { ru: "оплата у торговца", en: "payment at the merchant" }, stage: "payment", kind: "error", code: "MANDATE_EXHAUSTED", parties: ["АГ", "ТР", "ЭК"] },
+        ],
+      };
+      s.send([view(11, { closed: false, runStory })]);
+      const card = s.box.children[0]!;
+      const box = card.all().find((n) => n.className === "run-story");
+      expect(box, "блок рассказа на карточке есть").toBeDefined();
+      const text = box!.text();
+      // заголовок блока и заявленный итог — из словаря и из паспорта
+      expect(text).toContain(CONTROL["run_story.title"][lang]);
+      expect(text).toContain(lang === "ru" ? "поручение подписано" : "mandate signed");
+      // главы названы стадиями — тем же словарём, что и прочие экраны
+      expect(text).toContain(LABELS.stage.mandate[lang]);
+      expect(text).toContain(LABELS.stage.payment[lang]);
+      // слова шагов — те, что пришли лентой; своих экран не придумывает
+      expect(text).toContain(lang === "ru" ? "агент создал поручение" : "agent created a mandate");
+      expect(text).toContain(lang === "ru" ? "оплата у торговца" : "payment at the merchant");
+      // код отказа и участники видны, «Авто» названо словом
+      expect(text).toContain("MANDATE_EXHAUSTED");
+      expect(text).toContain("АГ → ТР → ЭК");
+      expect(text).toContain(CONTROL["run_story.auto"][lang]);
+      // невошедшие записи — числом: 5 всего против 2 показанных
+      expect(text).toContain(CONTROL["run_story.hidden"][lang] + ": 3");
+      // шаг с отказом помечен классом, чтобы зритель видел, где история свернула
+      expect(box!.all().some((n) => n.className === "rs-step rs-error")).toBe(true);
+    });
+
+    it(`${lang}: прогон без паспорта рассказывается, но заявленного итога не заявляет`, () => {
+      const s = controlScreen(lang);
+      s.send([
+        view(12, {
+          closed: false,
+          runStory: { name: "неизвестный", title: { ru: "неизвестный", en: "неизвестный" }, known: false, clientAuto: false, recordsTotal: 1, steps: [{ seq: 1, at: "2026-11-09T12:00:01.000Z", phrase: { ru: "шаг", en: "step" }, stage: "cart", kind: "norm" }] },
+        }),
+      ]);
+      const box = s.box.children[0]!.all().find((n) => n.className === "run-story")!;
+      expect(box.text()).toContain(CONTROL["run_story.unknown"][lang]);
+      expect(box.text()).not.toContain(CONTROL["run_story.expected"][lang]);
     });
   }
 });

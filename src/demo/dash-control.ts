@@ -2,7 +2,7 @@
 // textContent (инвариант 4). Язык ru/en и бренд из конфигурации (правило совместимости 3, инвариант 7). Простой вид рядом
 // с пультом (Р-1332 в. 2); переключатель «Пульт · Экран · Монитор» — П-1.1.
 import type { Brand } from "../brand.js";
-import { CONTROL } from "../dashboards/phrases.js";
+import { CONTROL, LABELS } from "../dashboards/phrases.js";
 import type { WireLang } from "../dashboards/wire.js";
 import { escapeHtml, jsonForScript } from "./html.js";
 import { switcherHtml } from "./switcher.js";
@@ -10,7 +10,13 @@ import { switcherHtml } from "./switcher.js";
 export function controlPage(lang: WireLang, brand: Brand, hasLogo: boolean): string {
   const s = (k: keyof typeof CONTROL) => escapeHtml(CONTROL[k][lang]);
   const other: WireLang = lang === "ru" ? "en" : "ru";
-  const labels = Object.fromEntries(Object.entries(CONTROL).map(([k, v]) => [k, v[lang]]));
+  // Названия стадий нужны рассказу прогона (Д15) главами. Берутся из общего словаря `LABELS.stage` и кладутся теми же
+  // ключами `stage.<стадия>`, какими их зовут прочие страницы, — второй копии названий стадий в `CONTROL` нет: разойдясь,
+  // две копии дали бы разные слова об одной стадии на соседних экранах.
+  const labels = {
+    ...Object.fromEntries(Object.entries(CONTROL).map(([k, v]) => [k, v[lang]])),
+    ...Object.fromEntries(Object.entries(LABELS.stage).map(([k, v]) => [`stage.${k}`, v[lang]])),
+  };
   return `<!doctype html>
 <html lang="${lang}">
 <head>

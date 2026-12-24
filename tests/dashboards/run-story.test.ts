@@ -7,6 +7,7 @@ import type { Interpretation } from "../../src/dashboards/interpret.js";
 import type { Run } from "../../src/dashboards/control.js";
 import { chaptersOf, runStories, runStory, RUN_STORY_LABELS, runStoryLabels } from "../../src/dashboards/run-story.js";
 import { PASSPORTS } from "../../src/dashboards/passports.js";
+import { HOLD_STEP, STOP_RECORD, STOPPED_STATE, UNCONFIRMED_CODE } from "../../src/dashboards/story.js";
 
 let seq = 0;
 const at = (n: number) => new Date(Date.UTC(2026, 11, 24, 9, 0, n)).toISOString();
@@ -127,6 +128,35 @@ describe("режим рассказа: любой прогон как истор
       expect(labels[k].ru, k).not.toBe("");
       expect(labels[k].en, k).not.toBe("");
     }
+  });
+
+  // Находка 1 ревью `8027215481`: поле `special` — то самое место, которым особый случай входит в общий рассказ, и ради
+  // него вариант (а) отличается от (б). Без этих двух случаев вызов `storyOf` из `runStory` можно было убрать, и ничего
+  // бы не покраснело.
+  it("особый случай ядра входит в рассказ полем special: существенный момент на месте", () => {
+    const own = "mdt-special";
+    const items = [
+      // 1) оплата начата — до неё повисать нечему
+      rec("scenario", HOLD_STEP, { stage: "payment", ids: { intent_id: own } }),
+      // 2) слово самого ядра: покупка остановлена, итог оплаты ему неизвестен
+      rec("console", STOP_RECORD, {
+        stage: "outcome",
+        ids: { mandate_id: own },
+        who: { code: UNCONFIRMED_CODE, status: "found", side: ["agent"], verdict: "owner" },
+      }),
+    ];
+    // `purchaseState` ставит ядро; у фикстуры он задаётся прямо, потому что `isCoreWord` смотрит именно его
+    const withState = items.map((x) => (x.ref === STOP_RECORD ? { ...x, purchaseState: STOPPED_STATE } : x)) as Interpretation[];
+    const s = runStory(run(withState));
+    expect(s.special, "особый случай опознан ядром и попал в рассказ").toBeDefined();
+    expect(s.special!.case).toBe("reserve_hanging");
+    expect(s.special!.moment.ru, "существенный момент — не пустая строка").not.toBe("");
+    expect(s.special!.moment.en).not.toBe("");
+  });
+
+  it("на обычном прогоне special нет: приложение не объявляет случай, о котором ядро не говорило", () => {
+    const items = [rec("scenario", "cart.created", { stage: "cart", ids: { intent_id: "mdt-ok" } }), rec("monitor", "POST /pao/v1/mandates", { stage: "mandate" })];
+    expect(runStory(run(items)).special).toBeUndefined();
   });
 
   it("прогон без ключевых записей даёт пустой рассказ, а не отсутствие рассказа: прогон был", () => {
