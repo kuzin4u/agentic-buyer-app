@@ -117,7 +117,10 @@ describe("П-5.2: модуль «Лент»", () => {
 describe("П-5.2: границы «Лент» и путь библиотеки ситуаций", () => {
   it("В17 (а): модуль «Лент» только читает — импортирует лишь типы ленты экранов, словарь экрана «Интерпретация» и модель транзакций; в шину и ленту экранов не пишет, в interpret не идёт", () => {
     const src = readFileSync(join(import.meta.dirname, "../../src/pult/feeds.ts"), "utf8");
-    expect(specifiers(src).sort()).toEqual(["../dashboards/feed.js", "../dashboards/interpret.js", "../dashboards/phrases.js", "../dashboards/wire.js", "./tx.js"]);
+    // `../dashboards/parties.js` добавлен в Д16 (К4): участники операции — таблица-данные без вызовов и без записи, тот же
+    // род, что словарь фраз. Перечень закрытый: он проверяет форму целиком, а не отсутствие подстроки, поэтому новый импорт
+    // обязан быть назван здесь явно — молча он не пройдёт.
+    expect(specifiers(src).sort()).toEqual(["../dashboards/feed.js", "../dashboards/interpret.js", "../dashboards/parties.js", "../dashboards/phrases.js", "../dashboards/wire.js", "./tx.js"]);
     expect(src).not.toMatch(/\binterpret\(|\.scenario\(|\bpush\(\{ stream/);
   });
 
