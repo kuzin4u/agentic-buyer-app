@@ -14,7 +14,7 @@ const at = (n: number) => new Date(Date.UTC(2026, 11, 24, 9, 0, n)).toISOString(
 function rec(
   stream: Interpretation["stream"],
   ref: string,
-  o: Partial<Pick<Interpretation, "stage" | "level" | "kind" | "source" | "who" | "ids" | "actor">> = {},
+  o: Partial<Pick<Interpretation, "stage" | "level" | "kind" | "source" | "who" | "ids" | "actor" | "emulated">> = {},
 ): Interpretation {
   const n = ++seq;
   return {
@@ -25,7 +25,7 @@ function rec(
     level: o.level ?? "key",
     stage: o.stage ?? "payment",
     actor: o.actor ?? "agent",
-    emulated: false,
+    emulated: o.emulated ?? false,
     kind: o.kind ?? "norm",
     phrase: { ru: `ру ${ref}`, en: `en ${ref}` },
     ...(o.ids && { ids: o.ids }),
@@ -172,5 +172,21 @@ describe("режим рассказа: любой прогон как истор
     expect(s.steps).toEqual([]);
     expect(s.recordsTotal).toBe(1);
     expect(chaptersOf(s)).toEqual([]);
+  });
+
+  it("П-1: кухня стенда в рассказ не идёт, но считается; содержательное изображение и служебный шаг остаются", () => {
+    // Репетиция показа на Mac 24.12.2026 (`П-1`) замерила строки «Эмулятор клиента: подписал поручение …» и «Эмулятор банка
+    // поставил клиенту лимит 75,00 ₽» прямо в рассказе зрителю. Отбор нарочно узкий — и признак изображения, и служебная
+    // стадия, — потому что по отдельности каждый неверен, и оба случая ниже это меряют, а не предполагают.
+    const items = [
+      rec("scenario", "client.signed", { stage: "service", actor: "client", emulated: true }), // кухня: уходит
+      rec("monitor", "POST /v1/shops/{shop_id}/orders/{order_id}/payment", { emulated: true }), // изображение, но по делу: остаётся
+      rec("scenario", "agent.suspended", { stage: "service", actor: "platform" }), // служебная стадия, не изображение: остаётся
+    ];
+    const s = runStory(run(items));
+    expect(s.steps.map((x) => x.seq)).toEqual([items[1]!.seq, items[2]!.seq]);
+    // Невошедшее не пропадает молча: общее число записей прогона прежнее, и показ называет разницу.
+    expect(s.recordsTotal).toBe(3);
+    expect(s.steps).toHaveLength(2);
   });
 });
