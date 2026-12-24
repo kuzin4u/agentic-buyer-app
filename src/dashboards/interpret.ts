@@ -336,8 +336,9 @@ interface MonitorRule {
   readonly situation?: string;
 }
 
-/** Обращения по шаблону `what` (те же шаблоны, что у шины демо-стенда). */
-const CALLS: Readonly<Record<string, MonitorRule>> = {
+/** Обращения по шаблону `what` (те же шаблоны, что у шины демо-стенда). Открыто наружу ради теста полноты участников
+ *  (Д16): у каждого маршрута обязана быть строка в `CALL_PARTIES`, и сверять это надо по самой таблице, а не по её копии. */
+export const CALLS: Readonly<Record<string, MonitorRule>> = {
   "POST /pao/v1/mandates": { stage: "mandate", actor: "agent", level: "key", situation: "С-01" },
   "GET /pao/v1/mandates/{mandate_id}": { stage: "mandate", actor: "agent", level: "detail" },
   "GET /pao/v1/mandates/{mandate_id}/verify": { stage: "cart", actor: "agent", level: "detail" },
@@ -361,7 +362,7 @@ const CALLS: Readonly<Record<string, MonitorRule>> = {
 };
 
 /** События ленты ПАО — только с источником `pao_event` (инвариант 6: «оплачено» — только по событию Платформы). */
-const EVENTS: Readonly<Record<string, MonitorRule>> = {
+export const EVENTS: Readonly<Record<string, MonitorRule>> = {
   "mandate.signed": { stage: "mandate", actor: "platform", level: "key" },
   "mandate.rejected": { stage: "mandate", actor: "platform", level: "key" },
   "mandate.revoked": { stage: "revoke", actor: "platform", level: "key", situation: "С-28" },

@@ -79,3 +79,15 @@ tbody.show-details .service-only { display: block; color: var(--muted); }
   header h1 { font-size: 16px; }
   header nav { margin-left: 0; width: 100%; }
 }
+
+/* Режим рассказа (Д15): главы по стадиям, шаги словами ленты; отказ и нарушение видны цветом строки. */
+.run-story { margin: .5rem 0; padding: .5rem .75rem; border-left: 3px solid #d0d7de; }
+.run-story h4.rs-stage { margin: .5rem 0 .2rem; font-size: .95rem; color: #57606a; }
+.rs-steps { margin: 0; padding-left: 1.2rem; }
+.rs-step { margin: .1rem 0; }
+.rs-step.rs-error, .rs-step.rs-conflict { color: #bc4c00; }
+.rs-step.rs-fraud { color: #cf222e; font-weight: 600; }
+.rs-code { font-family: ui-monospace, monospace; }
+.rs-parties { color: #0969da; }
+.rs-expected { margin: .2rem 0; }
+.rs-auto { margin: .2rem 0; color: #9a6700; }

@@ -6,6 +6,9 @@ import type { Interpretation, Kind, Stage, Texts } from "../dashboards/interpret
 // Отрезки колонок (`segments`) — здесь, а не в `graph.ts`: «График» импортирует доску, обратный импорт дал бы цикл.
 import type { PultMandate, PultTx, TxModel, TxOpKind, TxOutcomeKind } from "./tx.js";
 import { safePhrase } from "./engine.js";
+// Участники операции (Д16) — данными, одной таблицей на пульт и монитор.
+import { CALL_PARTIES, EVENT_PARTIES, LEGACY_ROLE_HINT, partiesForRef, PARTY_CODES as PARTY_ORDER, type PartyCode } from "../dashboards/parties.js";
+import { CALLS, EVENTS } from "../dashboards/interpret.js";
 
 /** Колонки доски — как в модели 1.23 (`BOARD_COLS`). «После операции» — расчёт и возврат после итога (после MVP на стенде
  *  событий расчёта нет: колонка пустая, но остаётся — структура экранов модели сохраняется, Р-1426). */
@@ -25,6 +28,42 @@ export const STAGE_COLUMN: Readonly<Record<Stage, BoardColumn | undefined>> = {
   revoke: "result",
   service: undefined,
 };
+
+/**
+ * Полоса участников шага (Д16): кто участвует, кто действует сейчас, кто подписал и кто проверил. Отдельный тип, а не
+ * голый список кодов: на экране полоса и выделение действующего — разные вещи, и «участник» без «действующего» показал бы
+ * всех одинаково, то есть ровно то, что Д16 и просили исправить.
+ */
+export interface PartyBand {
+  /** Участники в порядке хода операции. */
+  readonly parties: readonly PartyCode[];
+  /** Действующий сейчас — выделяется на полосе; `undefined`, если роль записи не сводится ни к одному участнику. */
+  readonly acting?: PartyCode;
+  readonly signedBy?: readonly PartyCode[];
+  readonly checkedBy?: readonly PartyCode[];
+}
+
+/**
+ * Участники колонки доски — объединение участников всех маршрутов и событий, которые в эту колонку попадают; порядок — как
+ * в `PARTY_CODES`, чтобы заголовки колонок не меняли порядок ролей между собой. Считается из таблиц один раз: колонка —
+ * свойство стадии, а стадия у маршрута постоянна.
+ *
+ * Колонки `post` и `done` на стенде пусты: событий расчёта нет (Р-1426), а «Завершены» — не стадия. У них полосы нет, и
+ * это записано пустым списком, а не отсутствием ключа: «участников нет» видно на экране, «ключа нет» — нет.
+ */
+export const COLUMN_PARTIES: Readonly<Record<BoardColumn, readonly PartyCode[]>> = (() => {
+  const acc: Partial<Record<BoardColumn, Set<PartyCode>>> = {};
+  for (const col of BOARD_COLUMNS) acc[col] = new Set<PartyCode>();
+  const add = (stage: Stage, codes: readonly PartyCode[]) => {
+    const col = STAGE_COLUMN[stage];
+    if (col === undefined) return; // service колонки не меняет
+    for (const c of codes) acc[col]!.add(c);
+  };
+  for (const [what, rule] of Object.entries(CALLS)) add(rule.stage, CALL_PARTIES[what]?.parties ?? []);
+  for (const [what, rule] of Object.entries(EVENTS)) add(rule.stage, EVENT_PARTIES[what]?.parties ?? []);
+  const order = (s: Set<PartyCode>): readonly PartyCode[] => PARTY_ORDER.filter((c) => s.has(c));
+  return Object.fromEntries(BOARD_COLUMNS.map((col) => [col, order(acc[col]!)])) as Record<BoardColumn, readonly PartyCode[]>;
+})();
 
 export interface BoardCard {
   /** Номер транзакции (поручение корзины) или поручения-намерения, пока покупки нет. */
@@ -64,6 +103,9 @@ export interface BoardCard {
   readonly ops?: readonly { readonly opRef: string; readonly kind?: TxOpKind }[];
   /** Последняя ключевая запись: время и фраза ru/en. */
   readonly last?: { readonly at: string; readonly phrase: Texts };
+  /** Участники шага последней ключевой записи (Д16). Нет — у записи нет маршрута (шаг сюжета, строка журнала агента) или
+   *  маршрут в таблице участников не назван: полосу тогда не рисуем, а не показываем пустую. */
+  readonly parties?: PartyBand;
   /** seq первой записи — порядок карточек в колонке. */
   readonly order: number;
 }
@@ -150,6 +192,35 @@ function lastKey(seqs: readonly number[], bySeq: ReadonlyMap<number, Interpretat
   return undefined;
 }
 
+/**
+ * Полоса участников последней ключевой записи (Д16). Действующий берётся по роли записи через `LEGACY_ROLE_HINT`: прежняя
+ * роль `platform` разделяется на ПС и РД, `bank` — на ЭМ и ЭК, `merchant` — на ТР и ЭК. Не сводится ни к одному участнику —
+ * полоса показывается **без** выделения, а не с произвольно выбранным: лучше не выделить никого, чем выделить не того.
+ *
+ * Из нескольких подходящих кодов берётся **первый по ходу операции** — то есть первый в `parties`, а не первый в списке
+ * кодов роли. Первая редакция шла по списку кодов и на `POST /participants/v1/merchants/{id}/payments` выделяла ТР, хотя
+ * обращение делает эквайрер: участники там идут `ЭК → ПС`, торговец — третьим. Порядок `parties` задан как «порядок хода
+ * операции», значит действующий — тот, с кого ход начинается; прежняя редакция зависела от того, как я перечислил коды в
+ * `LEGACY_ROLE_HINT`, то есть ни от чего.
+ */
+function lastBand(seqs: readonly number[], bySeq: ReadonlyMap<number, Interpretation>): PartyBand | undefined {
+  for (let i = seqs.length - 1; i >= 0; i--) {
+    const r = bySeq.get(seqs[i]!);
+    if (!r || r.level !== "key") continue;
+    const row = partiesForRef(r.ref);
+    if (!row) return undefined;
+    const codes = LEGACY_ROLE_HINT[r.actor] ?? [];
+    const acting = row.parties.find((c) => codes.includes(c));
+    return {
+      parties: row.parties,
+      ...(acting !== undefined && { acting }),
+      ...(row.signedBy !== null && { signedBy: row.signedBy }),
+      ...(row.checkedBy !== null && { checkedBy: row.checkedBy }),
+    };
+  }
+  return undefined;
+}
+
 /** Карточки доски: транзакции и поручения-намерения без покупки. Поручение с покупкой показывает его транзакция. */
 export function boardView(model: TxModel, items: readonly Interpretation[]): BoardView {
   const bySeq = new Map(items.map((r) => [r.seq, r] as const));
@@ -194,6 +265,10 @@ export function boardView(model: TxModel, items: readonly Interpretation[]): Boa
       ...(expired && { confirmationExpired: true as const }),
       ...(t.ops.length > 1 && { ops: t.ops.map((o) => ({ opRef: o.opRef, ...(o.kind !== undefined && { kind: o.kind }) })) }),
       ...(last && { last }),
+      ...((): { parties?: PartyBand } => {
+        const band = lastBand(t.seqs, bySeq);
+        return band ? { parties: band } : {};
+      })(),
       order: t.seqs[0]!,
     });
   }
@@ -202,7 +277,8 @@ export function boardView(model: TxModel, items: readonly Interpretation[]): Boa
     const last = lastKey(m.seqs, bySeq);
     const column = mandateColumn(m);
     const enteredAt = entered("mandate", m, column);
-    cards.push({ id: m.id, kind: "mandate", column, ...(enteredAt !== undefined && { enteredAt }), worst: m.worst, ...(last && { last }), order: m.seqs[0]! });
+    const band = lastBand(m.seqs, bySeq);
+    cards.push({ id: m.id, kind: "mandate", column, ...(enteredAt !== undefined && { enteredAt }), worst: m.worst, ...(last && { last }), ...(band && { parties: band }), order: m.seqs[0]! });
   }
   cards.sort((a, b) => a.order - b.order);
   return { cards };

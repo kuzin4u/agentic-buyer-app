@@ -175,6 +175,10 @@
 
   // ---- доска «Ход по стадиям» (П-2.1, модель 1.23 v1.20) ----
   const lang = cfg.lang;
+  // Д16: роли и участники колонок приходят данными из `src/dashboards/parties.ts` — одна таблица на пульт и монитор.
+  const PARTIES_CFG = cfg.parties || { roles: [], columns: {} };
+  const ROLE_BY_CODE = {};
+  for (const r of PARTIES_CFG.roles) ROLE_BY_CODE[r.code] = r;
   const COLUMNS = ["mandate", "select", "cart", "confirmation", "pay", "result", "post", "done"];
   const DONE_SHOWN = 12;
   const procBox = document.getElementById("b-proc");
@@ -241,7 +245,24 @@
     if (c.unconfirmed) b.appendChild(el("div", label("card.unconfirmed"), "bc-w"));
     if (c.pending) b.appendChild(el("div", label("card.pending"), "bc-p"));
     if (c.last) b.appendChild(el("div", clock(c.last.at) + " " + (c.last.phrase[lang] || c.last.phrase.ru), "bc-e"));
+    // Полоса участников шага (Д16 п. 2): действующий сейчас выделен классом `cur`. Карточки без маршрута полосы не несут —
+    // поля `parties` у них нет, и пустая полоса не рисуется.
+    if (c.parties) b.appendChild(partyBand(c.parties));
     return b;
+  }
+
+  /** Полоса участников: по участнику на элемент, цвет — классом роли, действующий — отдельным классом. Только
+   *  textContent; названия ролей берутся из таблицы ролей страницы, выдумывать их здесь нечем. */
+  function partyBand(p) {
+    const box = el("div", undefined, "bc-parties");
+    box.title = label("band.title");
+    for (const code of p.parties) {
+      const r = ROLE_BY_CODE[code];
+      const one = el("span", code, "party" + (r && r.color ? " party-" + r.color : "") + (code === p.acting ? " cur" : ""));
+      one.title = r ? code + " " + r.title : code;
+      box.appendChild(one);
+    }
+    return box;
   }
 
   // Доска перестраивается только по событию (новая доска, смена фокуса); карточка, на которой стоял фокус клавиатуры,
@@ -266,6 +287,10 @@
       const col = el("section", undefined, "bcol" + (k === "done" ? " fin" : ""));
       col.dataset.col = k;
       col.appendChild(el("h3", label("col." + k) + " · " + n, "bcol-h"));
+      // Полоса участников колонки стадии (Д16 п. 2): все роли, которые на этой стадии участвуют. Действующего здесь нет —
+      // колонка не шаг; у пустых колонок (`post`, `done` на стенде) полосы не будет, потому что список пуст.
+      const colParties = PARTIES_CFG.columns[k];
+      if (Array.isArray(colParties) && colParties.length > 0) col.appendChild(partyBand({ parties: colParties }));
       // «Завершены» — по времени итога, последние сначала (повторное ревью П-2.1 № 4); не больше DONE_SHOWN, остальное —
       // числом. У поручения без покупки итога нет — по первой записи.
       const doneKey = (c) => (typeof c.outcomeSeq === "number" ? c.outcomeSeq : c.order);

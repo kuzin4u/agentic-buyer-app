@@ -188,3 +188,18 @@ main { padding: 10px 16px 24px; }
   .grid .pane { min-height: 50vh; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Участники операции (Д16): полоса на карточке доски и в заголовке колонки стадии; действующий — класс `cur`. */
+.bc-parties { display: flex; flex-wrap: wrap; gap: .2rem; margin-top: .25rem; }
+.bcol-h + .bc-parties { margin: 0 0 .3rem; }
+.party { padding: 0 .3rem; border-radius: 999px; border: 1px solid currentColor; font-size: .8em; }
+.party.cur { font-weight: 700; outline: 2px solid currentColor; outline-offset: 1px; }
+.party-violet { color: #6f42c1; }
+.party-lilac { color: #a371f7; }
+.party-pink { color: #bf3989; }
+.party-sky { color: #0969da; }
+.party-yellow { color: #9a6700; }
+.party-teal { color: #0f766e; }
+.party-blue { color: #0a3069; }
+.party-orange { color: #bc4c00; }
+.party-green { color: #1a7f37; }
