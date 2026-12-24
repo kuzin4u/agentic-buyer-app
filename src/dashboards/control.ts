@@ -149,6 +149,11 @@ export interface ControlOptions {
   readonly startedAt: Date;
   /** Срок ожидания после начала прогона и после его последней записи, мс; по умолчанию DEFAULT_WAIT_MS. */
   readonly waitMs?: number;
+  /** Сколько молчания позволено сюжету, который ждёт конца срока поручения (`Passport.waitsForMandateExpiry`), мс: срок
+   *  стенда с запасом. Передаёт тот, кто срок задаёт, — демо-стенд или живой тест; на показе это 180 с, в живом тесте 6 с.
+   *  Берётся наибольшим из этой величины и обычного срока, и только для такого сюжета: прочие ждут как прежде, иначе
+   *  настоящий провал зритель увидел бы позже, чем нужно. */
+  readonly expiryWaitMs?: number;
 }
 
 /** Ошибка входа контролёра: нечитаемое время, неверный срок. */
@@ -201,7 +206,16 @@ function longestIncreasing(fs: readonly number[]): Set<number> {
 
 /** Сверка прогона сюжета с паспортом. `list` — интерпретации только этого прогона (порядок не важен). */
 export function control(passport: Passport, list: readonly Interpretation[], o: ControlOptions): ControlResult {
-  const waitMs = o.waitMs ?? DEFAULT_WAIT_MS;
+  // Срок тишины: обычный — заданный вызовом или умолчание. Длинный срок действует **только пока идёт названная пауза**: запись
+  // о её начале есть, а записи о конце ещё нет. Пришла запись о конце — снова обычный срок, и «принято» наступает вовремя.
+  // Так длинная тишина остаётся свойством одной паузы, а не всего прогона: иначе правильно законченный сюжет ещё минуты
+  // показывал бы «ожидание» (ревью чата 24.12.2026, 17:17; `П-1`, `А-5` реестра). Считать по паре, а не по «последняя запись
+  // равна началу», пришлось потому, что живой замер первой редакции этого не подтвердил: после записи о начале паузы успевают
+  // лечь служебные чтения мандата, и красное в паузе оставалось (см. `Passport.expiryPause`).
+  const plain = o.waitMs ?? DEFAULT_WAIT_MS;
+  const pause = passport.expiryPause;
+  const inPause = pause !== undefined && list.some((r) => r.ref === pause.from) && !list.some((r) => r.ref === pause.until);
+  const waitMs = inPause && o.expiryWaitMs !== undefined ? Math.max(plain, o.expiryWaitMs) : plain;
   const now = time(o.now, "сейчас");
   const deadline = runDeadline(list, o.startedAt, waitMs);
   const open = now < deadline;

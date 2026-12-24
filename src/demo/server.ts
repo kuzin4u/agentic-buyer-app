@@ -112,6 +112,9 @@ export interface MonitorServerOptions {
     training?: Readonly<Record<string, readonly string[]>>;
     /** Часы шины для «Контроля» (К2.3б): срок ожидания и время вердикта — по тем же часам, что штампуют записи. */
     now?: () => Date;
+    /** Сколько молчания позволено сюжету, который ждёт конца срока поручения, мс (`П-1`): срок стенда с запасом.
+     *  Задаёт тот, кто задаёт сам срок, — демо-стенд со своим `expirySec`; на показе 180 с, в живом тесте 6 с. */
+    expiryWaitMs?: number;
   };
 }
 
@@ -706,7 +709,10 @@ export async function startMonitorServer(o: MonitorServerOptions): Promise<Monit
       emulated: o.dashboards.emulated,
       ...(o.dashboards.training && { training: o.dashboards.training }),
     });
-    control = createControlFeed(feed, { now: o.dashboards.now ?? (() => new Date()) });
+    control = createControlFeed(feed, {
+      now: o.dashboards.now ?? (() => new Date()),
+      ...(o.dashboards.expiryWaitMs !== undefined && { expiryWaitMs: o.dashboards.expiryWaitMs }),
+    });
     // Журнал стенда — движку пульта только в режиме сбоев (Р-1514; П-8.2, Р-1531): без флага журнал недоступен.
     pult = createPultFeed(feed, { now: o.dashboards.now ?? (() => new Date()), ...(o.faults === true && { standLog: true }) });
     feeds = createFeedsFeed(feed);
