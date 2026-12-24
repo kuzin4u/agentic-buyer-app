@@ -201,7 +201,9 @@ function longestIncreasing(fs: readonly number[]): Set<number> {
 
 /** Сверка прогона сюжета с паспортом. `list` — интерпретации только этого прогона (порядок не важен). */
 export function control(passport: Passport, list: readonly Interpretation[], o: ControlOptions): ControlResult {
-  const waitMs = o.waitMs ?? DEFAULT_WAIT_MS;
+  // Срок тишины: сначала свой у сюжета (паспорт), потом заданный вызовом, потом умолчание. Сюжет, который нарочно ждёт дольше
+  // умолчания, иначе краснеет посреди правильного прогона — найдено репетицией показа 24.12.2026 (`П-1`), см. `Passport.waitMs`.
+  const waitMs = passport.waitMs ?? o.waitMs ?? DEFAULT_WAIT_MS;
   const now = time(o.now, "сейчас");
   const deadline = runDeadline(list, o.startedAt, waitMs);
   const open = now < deadline;
