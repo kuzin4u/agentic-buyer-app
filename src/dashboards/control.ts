@@ -206,11 +206,16 @@ function longestIncreasing(fs: readonly number[]): Set<number> {
 
 /** Сверка прогона сюжета с паспортом. `list` — интерпретации только этого прогона (порядок не важен). */
 export function control(passport: Passport, list: readonly Interpretation[], o: ControlOptions): ControlResult {
-  // Срок тишины: обычный — заданный вызовом или умолчание; для сюжета, который нарочно ждёт конца срока поручения, — не меньше
-  // срока стенда, который передаёт тот, кто его задаёт. Иначе такой сюжет краснеет посреди правильного прогона: найдено
-  // репетицией показа 24.12.2026 (`П-1`), см. `Passport.waitsForMandateExpiry`.
+  // Срок тишины: обычный — заданный вызовом или умолчание. Длинный срок действует **только пока идёт названная пауза**: запись
+  // о её начале есть, а записи о конце ещё нет. Пришла запись о конце — снова обычный срок, и «принято» наступает вовремя.
+  // Так длинная тишина остаётся свойством одной паузы, а не всего прогона: иначе правильно законченный сюжет ещё минуты
+  // показывал бы «ожидание» (ревью чата 24.12.2026, 17:17; `П-1`, `А-5` реестра). Считать по паре, а не по «последняя запись
+  // равна началу», пришлось потому, что живой замер первой редакции этого не подтвердил: после записи о начале паузы успевают
+  // лечь служебные чтения мандата, и красное в паузе оставалось (см. `Passport.expiryPause`).
   const plain = o.waitMs ?? DEFAULT_WAIT_MS;
-  const waitMs = passport.waitsForMandateExpiry === true && o.expiryWaitMs !== undefined ? Math.max(plain, o.expiryWaitMs) : plain;
+  const pause = passport.expiryPause;
+  const inPause = pause !== undefined && list.some((r) => r.ref === pause.from) && !list.some((r) => r.ref === pause.until);
+  const waitMs = inPause && o.expiryWaitMs !== undefined ? Math.max(plain, o.expiryWaitMs) : plain;
   const now = time(o.now, "сейчас");
   const deadline = runDeadline(list, o.startedAt, waitMs);
   const open = now < deadline;
