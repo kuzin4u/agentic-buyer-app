@@ -14,7 +14,7 @@ const at = (n: number) => new Date(Date.UTC(2026, 11, 24, 9, 0, n)).toISOString(
 function rec(
   stream: Interpretation["stream"],
   ref: string,
-  o: Partial<Pick<Interpretation, "stage" | "level" | "kind" | "source" | "who" | "ids">> = {},
+  o: Partial<Pick<Interpretation, "stage" | "level" | "kind" | "source" | "who" | "ids" | "actor" | "emulated">> = {},
 ): Interpretation {
   const n = ++seq;
   return {
@@ -24,8 +24,8 @@ function rec(
     ref,
     level: o.level ?? "key",
     stage: o.stage ?? "payment",
-    actor: "agent",
-    emulated: false,
+    actor: o.actor ?? "agent",
+    emulated: o.emulated ?? false,
     kind: o.kind ?? "norm",
     phrase: { ru: `ру ${ref}`, en: `en ${ref}` },
     ...(o.ids && { ids: o.ids }),
@@ -65,11 +65,19 @@ describe("режим рассказа: любой прогон как истор
     expect(s.recordsTotal).toBe(3);
   });
 
-  it("участники шага приходят из таблицы Д16; у шага сюжета маршрута нет — участников тоже", () => {
+  it("П-1: участники шага — по маршруту целиком, а без маршрута хотя бы действующий по актору записи", () => {
+    // Прежняя редакция случая требовала «у шага сюжета маршрута нет — участников тоже» и держала ровно то поведение, которое
+    // репетиция показа на Mac 24.12.2026 (`П-1`) замерила как пустоту на экране: без вывода по актору колонка участников пуста
+    // у большинства шагов рассказа — 18 из 26 в сюжете 2, 27 из 42 в сюжете 4. Для `Д16` обещано «видны участники», поэтому
+    // поведение изменено нарочно, а не тест подогнан под код: по маршруту называются все стороны шага, по актору — только
+    // действующий, без домыслов о второй стороне.
     const items = [rec("monitor", "POST /v1/shops/{shop_id}/orders/{order_id}/payment"), rec("scenario", "cart.created", { stage: "cart" })];
     const s = runStory(run(items));
     expect(s.steps[0]!.parties).toEqual(["АГ", "ТР", "ЭК"]);
-    expect(s.steps[1]!.parties).toBeUndefined();
+    expect(s.steps[1]!.parties).toEqual(["АГ"]);
+    // Актор, которого нет в подсказке ролей, участников не выдумывает: пусто остаётся пустым.
+    const outside = runStory(run([rec("scenario", "cart.created", { stage: "cart", actor: "network" })]));
+    expect(outside.steps[0]!.parties).toBeUndefined();
   });
 
   it("код отказа берётся из разбора интерпретатора, своего разбора кодов в рассказе нет", () => {
@@ -164,5 +172,21 @@ describe("режим рассказа: любой прогон как истор
     expect(s.steps).toEqual([]);
     expect(s.recordsTotal).toBe(1);
     expect(chaptersOf(s)).toEqual([]);
+  });
+
+  it("П-1: кухня стенда в рассказ не идёт, но считается; содержательное изображение и служебный шаг остаются", () => {
+    // Репетиция показа на Mac 24.12.2026 (`П-1`) замерила строки «Эмулятор клиента: подписал поручение …» и «Эмулятор банка
+    // поставил клиенту лимит 75,00 ₽» прямо в рассказе зрителю. Отбор нарочно узкий — и признак изображения, и служебная
+    // стадия, — потому что по отдельности каждый неверен, и оба случая ниже это меряют, а не предполагают.
+    const items = [
+      rec("scenario", "client.signed", { stage: "service", actor: "client", emulated: true }), // кухня: уходит
+      rec("monitor", "POST /v1/shops/{shop_id}/orders/{order_id}/payment", { emulated: true }), // изображение, но по делу: остаётся
+      rec("scenario", "agent.suspended", { stage: "service", actor: "platform" }), // служебная стадия, не изображение: остаётся
+    ];
+    const s = runStory(run(items));
+    expect(s.steps.map((x) => x.seq)).toEqual([items[1]!.seq, items[2]!.seq]);
+    // Невошедшее не пропадает молча: общее число записей прогона прежнее, и показ называет разницу.
+    expect(s.recordsTotal).toBe(3);
+    expect(s.steps).toHaveLength(2);
   });
 });
